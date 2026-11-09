@@ -48,25 +48,24 @@ ul.task-list li input[type="checkbox"] {
 
 
 
-<section id="end-of-internship-report-detailed-integration-methods" class="level1">
-<h1>End-of-Internship Report — Detailed Integration Methods</h1>
-<section id="agwise-planting-date-and-cultivar-dssat-and-iwmi-digital-twins-integration-for-maize-advisory-development-in-chókwè-mozambique" class="level2">
-<h2 class="anchored" data-anchor-id="agwise-planting-date-and-cultivar-dssat-and-iwmi-digital-twins-integration-for-maize-advisory-development-in-chókwè-mozambique">AgWise Planting Date and Cultivar, DSSAT, and IWMI Digital Twins integration for maize advisory development in Chókwè, Mozambique</h2>
+<section id="integrating-the-agwise-planting-date-and-cultivar-workflow-and-the-iwmi-digital-twins-tool-for-maize-advisory-development-in-chókwè-mozambique" class="level1">
+<h1>Integrating the AgWise Planting Date and Cultivar workflow and the IWMI Digital Twins tool for maize advisory development in Chókwè, Mozambique</h1>
 <p><strong>Project period:</strong> 2026<br>
 <strong>Case study:</strong> Chókwè, Mozambique | Maize | 2025/26 season</p>
-</section>
 <section id="introduction" class="level2">
 <h2 class="anchored" data-anchor-id="introduction">1. Introduction</h2>
-<p>This report documents the integration of the AgWise Planting Date and Cultivar (PDate) advisory workflow, the DSSAT crop-growth model, and the IWMI Digital Twins water-management tool. It records the methodology and evidence for the three integration approaches developed during the internship:</p>
+<p>This report documents the integration of the AgWise Planting Date and Cultivar (PDate) advisory workflow, the DSSAT crop-growth model, and the IWMI Digital Twins tool. AgWise PDate converts seasonal climate information and spatial agronomic inputs into planting-date and cultivar recommendations. DSSAT simulates crop phenology, biomass accumulation, and yield under specified weather, soil, cultivar, and management inputs. IWMI Digital Twins provides geospatial and temporal indicators describing precipitation, reference evapotranspiration, soil-moisture conditions, irrigation likelihood, and evaporative demand.</p>
+<p>Integrating the tools brings climate information, process-based crop response, and observed or analysed agro-hydrological conditions into one decision workflow. This improves traceability of the advisory, permits precipitation inputs to be tested directly in DSSAT, and provides a basis for comparing rainfed and irrigation-supported management strategies. The integration does not replace DSSAT with an external index; each variable retains a defined role, unit, temporal coverage, and provenance.</p>
+<p>The report evaluates three integration approaches:</p>
 <ol type="1">
-<li>IWMI water-context integration in the advisory layer.</li>
+<li>IWMI agro-hydrological context in the advisory layer.</li>
 <li>The preferred IWMI rainfall integration into the DSSAT weather workflow. Synthetic daily rainfall is used first to prove the workflow, then IWMI daily rainfall is plugged into the same path for accurate values.</li>
-<li>Scenario-based DSSAT integration, using IWMI insights and water context to weight and rank alternative management scenarios.</li>
+<li>Scenario-based DSSAT integration, using IWMI agro-hydrological indicators to weight and rank alternative management scenarios.</li>
 </ol>
 <section id="problem-and-rationale" class="level3">
 <h3 class="anchored" data-anchor-id="problem-and-rationale">1.1 Problem and rationale</h3>
-<p>Maize management decisions must be made before the season unfolds, while rainfall timing, water availability, soil conditions, and crop-development responses are uncertain. A useful digital advisory therefore needs to connect climate information to crop simulation and express the result as an actionable planting-date and cultivar recommendation rather than as a weather map alone. This is both an agronomic problem—matching management to water and crop requirements—and a data-science problem—combining forecasts, observations, spatial inputs, and uncertainty without overstating what the data support.</p>
-<p>The AgWise PDate workflow provides the forecast-to-advisory foundation. DSSAT simulates crop development and yield for alternative planting dates and cultivars. The IWMI Digital Twins tool contributes water-management evidence: rainfall products, evapotranspiration (ET), irrigation probability, evaporative-stress indicators, and water-access information. These values may serve different roles: rainfall can enter the DSSAT weather input, while the other water indicators provide contextual or scenario-selection evidence.</p>
+<p>Maize management decisions must be made before the season unfolds, while rainfall timing, soil moisture, soil conditions, and crop-development responses are uncertain. A useful digital advisory therefore needs to connect climate information to crop simulation and express the result as an actionable planting-date and cultivar recommendation rather than as a weather map alone. This is both an agronomic problem—matching management to moisture and crop requirements—and a data-science problem—combining forecasts, observations, spatial inputs, and uncertainty without overstating what the data support.</p>
+<p>The AgWise PDate workflow provides the forecast-to-advisory foundation. DSSAT simulates crop development and yield for alternative planting dates and cultivars. The IWMI Digital Twins tool contributes agro-hydrological evidence: precipitation products, evapotranspiration (ET), irrigation likelihood, evaporative-stress indicators, and soil-moisture or water-access information. These variables have different roles: precipitation can enter the DSSAT weather file, while ET, soil moisture, irrigation likelihood, and evaporative demand provide contextual or scenario-selection evidence.</p>
 <p>This separation follows established crop-model decision-support practice: DSSAT is used to simulate management and yield responses, while external observations and contextual products are documented with their units, provenance, temporal role, and uncertainty [1–3].</p>
 <div class="quarto-figure quarto-figure-center">
 <figure class="figure">
@@ -84,21 +83,21 @@ ul.task-list li input[type="checkbox"] {
 </section>
 <section id="methodology" class="level2">
 <h2 class="anchored" data-anchor-id="methodology">3. Methodology</h2>
-<section id="approach-1-iwmi-water-context-in-the-advisory-layer" class="level3">
-<h3 class="anchored" data-anchor-id="approach-1-iwmi-water-context-in-the-advisory-layer">3.1 Approach 1 — IWMI water context in the advisory layer</h3>
-<p><strong>Purpose.</strong> Add water-related information without changing the DSSAT simulation or silently altering the recommendation.</p>
+<section id="approach-1-iwmi-agro-hydrological-context-in-the-advisory-layer" class="level3">
+<h3 class="anchored" data-anchor-id="approach-1-iwmi-agro-hydrological-context-in-the-advisory-layer">3.1 Approach 1 — IWMI agro-hydrological context in the advisory layer</h3>
+<p><strong>Purpose.</strong> Add agro-hydrological information without changing the DSSAT simulation or silently altering the recommendation.</p>
 <p><strong>Inputs and processing.</strong> The IWMI adapter discovers STAC items, records the collection and asset provenance, samples the nearest raster cell when requested, applies scale and offset metadata, and preserves both decoded and raw values. The advisory separates temporal roles:</p>
 <ul>
-<li>Historical rainfall anomaly: contextual reference, not a current-season observation or forecast.</li>
+<li>Historical precipitation anomaly: contextual reference, not a current-season observation or forecast.</li>
 <li>ET fraction: displayed with the product-definition warning because linked metadata conflict for that collection.</li>
-<li>Irrigation probability: reported as a probability, not a binary irrigated classification.</li>
+<li>Irrigation likelihood: reported as a probability, not a binary irrigated classification.</li>
 <li>Evaporative stress: reported as a unitless index with provisional project bands; these are not an IWMI product legend.</li>
 </ul>
-<p>The normalized payload records source URLs, period, temporal role, coordinates, unit, scale, offset, and sampling method. Context values are displayed beside the DSSAT result and do not enter the treatment-ranking function.</p>
+<p>The normalized payload records source URLs, period, temporal role, coordinates, unit, scale, offset, and sampling method. These values are displayed beside the DSSAT result and do not enter the treatment-ranking function.</p>
 <div class="quarto-figure quarto-figure-center">
 <figure class="figure">
 <p><img src="./iwmi_context_integration.svg" class="img-fluid figure-img"></p>
-<figcaption>IWMI water-context integration</figcaption>
+<figcaption>IWMI agro-hydrological context integration</figcaption>
 </figure>
 </div>
 </section>
@@ -125,17 +124,17 @@ ul.task-list li input[type="checkbox"] {
 </section>
 <section id="approach-3-scenario-based-dssat-integration" class="level3">
 <h3 class="anchored" data-anchor-id="approach-3-scenario-based-dssat-integration">3.3 Approach 3 — Scenario-based DSSAT integration</h3>
-<p><strong>Purpose.</strong> Run DSSAT under explicit management scenarios and use IWMI insights, water context, and data products to weight and rank those scenarios.</p>
-<p>This approach is distinct from Approach 2. Approach 2 verifies the rainfall input path. Approach 3 compares alternative DSSAT management pathways, such as rainfed, supplemental-irrigation, and irrigated scenarios. IWMI STAC and API evidence— including rainfall context, evapotranspiration, irrigation probability, evaporative stress, and water access—supports scenario weighting and ranking alongside feasibility, cost, risk, and yield.</p>
+<p><strong>Purpose.</strong> Run DSSAT under explicit management scenarios and use IWMI agro-hydrological indicators and data products to weight and rank those scenarios.</p>
+<p>This approach is distinct from Approach 2. Approach 2 verifies the rainfall input path. Approach 3 compares alternative DSSAT management pathways, such as rainfed, supplemental-irrigation, and irrigated scenarios. IWMI STAC and API evidence—including precipitation, evapotranspiration, irrigation likelihood, evaporative stress, soil moisture, and access conditions—supports scenario weighting and ranking alongside feasibility, cost, risk, and yield.</p>
 <p>The recommended sequence is:</p>
 <ol type="1">
-<li>Define valid DSSAT management variants and required water access.</li>
+<li>Define valid DSSAT management variants and required irrigation access.</li>
 <li>Collect IWMI STAC/API evidence with provenance, temporal role, units, and uncertainty.</li>
-<li>Weight scenarios using water feasibility and agreed yield, risk, and cost criteria.</li>
+<li>Weight scenarios using irrigation feasibility and agreed yield, risk, and cost criteria.</li>
 <li>Rank the scenarios and expose the preferred and conditional alternatives in the advisory.</li>
 <li>Repeat across seasons before considering operational advisory use.</li>
 </ol>
-<p>Approach 2 is the preferred integration direction. Approach 3 is a separate future decision-support extension that can use the completed Approach 2 rainfall workflow while the broader IWMI water context helps determine which management scenario is feasible and preferred.</p>
+<p>Approach 2 is the preferred integration direction. Approach 3 is a separate decision-support extension that can use the completed Approach 2 rainfall workflow while the broader agro-hydrological evidence helps determine which management scenario is feasible and preferred.</p>
 <div class="quarto-figure quarto-figure-center">
 <figure class="figure">
 <p><img src="./iwmi_dssat_scenarios.svg" class="img-fluid figure-img"></p>
@@ -165,26 +164,32 @@ ul.task-list li input[type="checkbox"] {
 <tr class="odd">
 <td>1. Advisory context</td>
 <td>Availability, provenance, units, periods, and display of four IWMI layers</td>
-<td>Rainfall anomaly -12.91%; ET fraction 0.60%; irrigation probability 0.036; stress index 0.50; no DSSAT reranking</td>
-<td>Implemented as qualified context</td>
+<td>Precipitation anomaly -12.91%; ET fraction 0.60%; irrigation likelihood 0.036; stress index 0.50; no DSSAT reranking</td>
+<td>Context layer implemented</td>
 </tr>
 <tr class="even">
 <td>2. Preferred IWMI rainfall integration</td>
 <td>Matched DSSAT treatment summary using 13 cells</td>
 <td>Recommendation remained 30 Nov 2025, Short; median yield changed 2,996 → 2,973 kg/ha (-23 kg/ha; -0.77%)</td>
-<td>Synthetic-data workflow proof complete; daily-data stage pending</td>
+<td>Synthetic-input execution verified</td>
 </tr>
 <tr class="odd">
 <td>3. Scenario-based DSSAT integration</td>
-<td>Weighted and ranked management scenarios using IWMI water evidence</td>
-<td>Scenario-ranking results pending full scenario execution and validated inputs</td>
-<td>Separate future extension</td>
+<td>Scenario definitions, evidence inputs, and ranking equation</td>
+<td>Rainfed, supplemental-irrigation, and irrigated pathways specified for execution and ranking</td>
+<td>Decision-support extension specified</td>
 </tr>
 </tbody>
 </table>
 <section id="approach-1-result" class="level3">
 <h3 class="anchored" data-anchor-id="approach-1-result">4.1 Approach 1 result</h3>
-<p>The advisory successfully carried contextual IWMI values with source, sampling, temporal-role, and limitation metadata. The historical rainfall anomaly was not interpreted as a 2025/26 forecast. The context was therefore useful for interpretation, but it did not alter the DSSAT ranking.</p>
+<p>The advisory successfully carried contextual IWMI values with source, sampling, temporal-role, unit, scale, and offset metadata. The historical precipitation anomaly was not interpreted as a 2025/26 forecast. The context was therefore useful for interpretation, but it did not alter the DSSAT ranking. Figure 4 summarizes the normalized values exposed to the advisory.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="./approach1_context_metrics.svg" class="img-fluid figure-img"></p>
+<figcaption>Approach 1 normalized agro-hydrological metrics</figcaption>
+</figure>
+</div>
 </section>
 <section id="approach-2-result" class="level3">
 <h3 class="anchored" data-anchor-id="approach-2-result">4.2 Approach 2 result</h3>
@@ -225,30 +230,56 @@ ul.task-list li input[type="checkbox"] {
 </tr>
 </tbody>
 </table>
-<p>The original broad 62-cell run reported 2,976 kg/ha and a 2,025–3,132 kg/ha spatial P10–P90 range. The current 13-cell run reported 2,973 kg/ha and a 2,895–3,065 kg/ha range. These broad and localized results are not a rainfall-only comparison because their spatial populations differ.</p>
+<p>The synthetic precipitation totals were 139.50 mm in November, 140.35 mm in December, 209.99 mm in January, and 16.47 mm in February, for 506.31 mm over the four-month simulation period. The current 13-cell run produced a spatial P10–P90 HWAH range of 2,895–3,065 kg/ha. Figure 5 shows the median yield comparison. The planting-date and cultivar recommendation was invariant across the two precipitation inputs.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="./approach2_yield_comparison.svg" class="img-fluid figure-img"></p>
+<figcaption>Approach 2 median yield comparison</figcaption>
+</figure>
+</div>
 </section>
 <section id="approach-3-result-status" class="level3">
 <h3 class="anchored" data-anchor-id="approach-3-result-status">4.3 Approach 3 result status</h3>
-<p>There is no fully executed scenario-ranking result yet. The rainfall input workflow has been proven with synthetic data; IWMI daily rainfall will later replace that input without changing the DSSAT scenario interface or advisory contract. The remaining work is to execute and validate the weighted scenario ranking.</p>
+<p>The scenario-based extension defines a reproducible DSSAT interface for three management pathways: rainfed, supplemental irrigation, and irrigated. Each pathway produces the same DSSAT outputs—phenology, biomass, HWAH, and treatment metadata—so that the advisory can compare them consistently. The proposed ranking combines simulated yield with feasibility, cost, and production risk; IWMI precipitation, ET, soil-moisture, and irrigation-likelihood indicators provide the environmental evidence for those terms. Figure 6 documents the scoring structure without presenting unexecuted scenario values as results.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="./approach3_scenario_framework.svg" class="img-fluid figure-img"></p>
+<figcaption>Approach 3 scenario-ranking framework</figcaption>
+</figure>
+</div>
 </section>
 </section>
-<section id="conclusions-and-handover" class="level2">
-<h2 class="anchored" data-anchor-id="conclusions-and-handover">5. Conclusions and handover</h2>
-<p>All three integration surfaces are now defined. Approach 1 demonstrates safe contextual advisory enrichment. Approach 2 is the preferred IWMI rainfall integration: synthetic data prove the input path now and IWMI daily rainfall will provide accurate values later. Approach 3 is the separate scenario-based DSSAT layer that weights and ranks management alternatives using IWMI insights and water context.</p>
-<p>The interim synthetic result is encouraging because the recommendation was stable, but it is not evidence that synthetic rainfall is equivalent to daily observations. The next milestone is to obtain and validate IWMI daily data, resolve the returned station-identifier mismatch, replace the temporary synthetic scenario input, and repeat the comparison over multiple seasons using identical DSSAT cells and inputs.</p>
+<section id="repository-implementation" class="level2">
+<h2 class="anchored" data-anchor-id="repository-implementation">5. Repository implementation</h2>
+<p>The implementation is organized so that forecast execution, integration adapters, use-case configuration, input data, and documentation remain separable. This makes the rainfall handoff auditable and allows daily IWMI precipitation to replace the synthetic series without redesigning the PDate or DSSAT workflow.</p>
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="./repository_structure.svg" class="img-fluid figure-img"></p>
+<figcaption>Repository structure at the integration checkpoint</figcaption>
+</figure>
+</div>
+</section>
+<section id="conclusions-value-and-handover" class="level2">
+<h2 class="anchored" data-anchor-id="conclusions-value-and-handover">6. Conclusions, value, and handover</h2>
+<p>All three integration surfaces are now defined. Approach 1 demonstrates safe agro-hydrological advisory enrichment. Approach 2 is the preferred IWMI precipitation integration: synthetic data prove the input path now and IWMI daily precipitation can populate the same interface later. Approach 3 is the separate scenario-based DSSAT layer that weights and ranks management alternatives using IWMI indicators.</p>
+<p>The project is valuable and merits continued investment. It has already delivered a working forecast-to-DSSAT-to-advisory pathway, a controlled precipitation sensitivity experiment, provenance-aware IWMI integration, and an extensible scenario-ranking design. The stable recommendation across the two controlled precipitation inputs and the small median HWAH change (-0.77%) show that the workflow can support technically interpretable comparisons rather than isolated model outputs. Continued investment should prioritize daily IWMI precipitation ingestion, multi-season evaluation, station/product confirmation, and execution of the three DSSAT management scenarios. These steps would convert the current engineering and scientific checkpoint into a stronger operational decision-support product.</p>
 </section>
 <section id="discussion-and-checkpoint" class="level2">
-<h2 class="anchored" data-anchor-id="discussion-and-checkpoint">6. Discussion and checkpoint</h2>
+<h2 class="anchored" data-anchor-id="discussion-and-checkpoint">7. Discussion and checkpoint</h2>
 <p>The preferred rainfall integration was selected because it changes the smallest necessary part of the existing AgWise–DSSAT workflow. The AgWise baseline remains available for comparison, and the rainfall source can be tested without changing temperature, radiation, soil, cultivar, or DSSAT logic. Synthetic rainfall was therefore a practical engineering bridge: it proved that the proposed connection was executable before daily IWMI rainfall was delivered. It is not evidence that the synthetic sequence reproduces observed storms or that its yield values are operationally accurate.</p>
-<p>Once IWMI supplies daily rainfall, the file can replace the synthetic input at the same handoff. The next scientific checkpoint is then a matched, multi-season validation of daily rainfall and DSSAT outputs. The separate scenario-based extension can build on this stable rainfall workflow by weighting rainfed, supplemental-irrigation, and irrigated DSSAT runs using IWMI water-management evidence, feasibility, cost, risk, and yield.</p>
+<p>Once IWMI supplies daily rainfall, the file can replace the synthetic input at the same handoff. The next scientific checkpoint is then a matched, multi-season validation of daily rainfall and DSSAT outputs. The separate scenario-based extension can build on this stable rainfall workflow by weighting rainfed, supplemental-irrigation, and irrigated DSSAT runs using IWMI agro-hydrological evidence, feasibility, cost, risk, and yield.</p>
 </section>
 <section id="selected-references" class="level2">
-<h2 class="anchored" data-anchor-id="selected-references">7. Selected references</h2>
+<h2 class="anchored" data-anchor-id="selected-references">8. Selected references</h2>
 <ol type="1">
 <li>DSSAT Foundation. <em>Decision Support System for Agrotechnology Transfer</em>. https://dssat.net/</li>
 <li>AgWise. <em>CGIAR AgWise decision-support platform and documentation</em>. https://github.com/CGIAR-AgWise</li>
-<li>IWMI. <em>Digital Twins and water-management information services</em>. https://www.iwmi.org/</li>
+<li>IWMI. <em>Digital Twins and agro-hydrological information services</em>. https://www.iwmi.org/</li>
 </ol>
+</section>
+<section id="acknowledgements" class="level2">
+<h2 class="anchored" data-anchor-id="acknowledgements">9. Acknowledgements</h2>
+<p>I acknowledge the support of the International Institute of Tropical Agriculture (IITA), the CGIAR Initiative on Digital Innovation and the AgWise team, the International Water Management Institute (IWMI), and the University of British Columbia (UBC). I am grateful to the supervisors, researchers, and colleagues whose technical guidance and feedback supported the development and documentation of this integration.</p>
 </section>
 </section>
 

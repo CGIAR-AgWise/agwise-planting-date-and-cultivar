@@ -1,5 +1,4 @@
-# End-of-Internship Report
-## AgWise Planting Date and Cultivar and DSSAT maize advisory development in Chókwè, Mozambique
+# Integrating the AgWise Planting Date and Cultivar workflow and the IWMI Digital Twins tool for maize advisory development in Chókwè, Mozambique
 
 **Project period:** 2026
 **Case study:** Chókwè, Mozambique | Maize | 2025/26 season
@@ -13,11 +12,31 @@ uncertain. This creates an agronomic and data-science challenge: seasonal
 climate information must be converted into a reproducible crop simulation and
 then into an actionable advisory.
 
-This internship implemented and tested the AgWise Planting Date and Cultivar
+This project implemented and tested the AgWise Planting Date and Cultivar
 (PDate) workflow with DSSAT for a maize advisory in Chókwè, Mozambique. The
-work focused on reproducible Windows execution, DSSAT-compatible weather and
-soil preparation, spatial treatment ranking, and a controlled rainfall-input
-comparison.
+AgWise PDate workflow uses seasonal climate forecasts, bias correction, and
+spatial agronomic inputs to rank planting dates and cultivars. DSSAT then
+simulates crop development and yield for those management choices using
+daily weather, soil, and cultivar parameters.
+
+The integration adds the IWMI Limpopo Digital Twin as a regional
+agro-hydrological information source. Because Chókwè is located in the
+Limpopo basin, the Digital Twin can provide complementary information about
+precipitation, evapotranspiration, soil-moisture conditions, irrigation
+likelihood, and evaporative demand. These data help describe the conditions
+under which a forecast-based recommendation will be implemented. Precipitation
+can be supplied to the DSSAT weather input, while the other indicators can
+support advisory interpretation and comparison of rainfed and
+irrigation-supported management scenarios.
+
+The integration is being developed to connect two complementary evidence
+sources: AgWise provides forward-looking seasonal climate information and
+DSSAT translates it into crop responses, while the IWMI Limpopo Digital Twin
+adds location-specific agro-hydrological context. Combining them is expected
+to make the advisory more relevant to local production conditions, improve
+traceability of the recommendation, and provide a structured path for testing
+how alternative precipitation inputs affect simulated yield. This report
+documents the controlled rainfall-input experiment used to prove that path.
 
 ## 2. Objectives and study design
 

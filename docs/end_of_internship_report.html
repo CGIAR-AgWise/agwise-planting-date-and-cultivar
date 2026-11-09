@@ -48,16 +48,15 @@ ul.task-list li input[type="checkbox"] {
 
 
 
-<section id="end-of-internship-report" class="level1">
-<h1>End-of-Internship Report</h1>
-<section id="agwise-planting-date-and-cultivar-and-dssat-maize-advisory-development-in-chókwè-mozambique" class="level2">
-<h2 class="anchored" data-anchor-id="agwise-planting-date-and-cultivar-and-dssat-maize-advisory-development-in-chókwè-mozambique">AgWise Planting Date and Cultivar and DSSAT maize advisory development in Chókwè, Mozambique</h2>
+<section id="integrating-the-agwise-planting-date-and-cultivar-workflow-and-the-iwmi-digital-twins-tool-for-maize-advisory-development-in-chókwè-mozambique" class="level1">
+<h1>Integrating the AgWise Planting Date and Cultivar workflow and the IWMI Digital Twins tool for maize advisory development in Chókwè, Mozambique</h1>
 <p><strong>Project period:</strong> 2026 <strong>Case study:</strong> Chókwè, Mozambique | Maize | 2025/26 season <strong>Primary workflow:</strong> AgWise seasonal forecast → DSSAT → planting-date/cultivar advisory</p>
-</section>
 <section id="introduction" class="level2">
 <h2 class="anchored" data-anchor-id="introduction">1. Introduction</h2>
 <p>Maize planting-date and cultivar decisions must be made before the season unfolds, even though rainfall timing, soil conditions, and crop responses are uncertain. This creates an agronomic and data-science challenge: seasonal climate information must be converted into a reproducible crop simulation and then into an actionable advisory.</p>
-<p>This internship implemented and tested the AgWise Planting Date and Cultivar (PDate) workflow with DSSAT for a maize advisory in Chókwè, Mozambique. The work focused on reproducible Windows execution, DSSAT-compatible weather and soil preparation, spatial treatment ranking, and a controlled rainfall-input comparison.</p>
+<p>This project implemented and tested the AgWise Planting Date and Cultivar (PDate) workflow with DSSAT for a maize advisory in Chókwè, Mozambique. The AgWise PDate workflow uses seasonal climate forecasts, bias correction, and spatial agronomic inputs to rank planting dates and cultivars. DSSAT then simulates crop development and yield for those management choices using daily weather, soil, and cultivar parameters.</p>
+<p>The integration adds the IWMI Limpopo Digital Twin as a regional agro-hydrological information source. Because Chókwè is located in the Limpopo basin, the Digital Twin can provide complementary information about precipitation, evapotranspiration, soil-moisture conditions, irrigation likelihood, and evaporative demand. These data help describe the conditions under which a forecast-based recommendation will be implemented. Precipitation can be supplied to the DSSAT weather input, while the other indicators can support advisory interpretation and comparison of rainfed and irrigation-supported management scenarios.</p>
+<p>The integration is being developed to connect two complementary evidence sources: AgWise provides forward-looking seasonal climate information and DSSAT translates it into crop responses, while the IWMI Limpopo Digital Twin adds location-specific agro-hydrological context. Combining them is expected to make the advisory more relevant to local production conditions, improve traceability of the recommendation, and provide a structured path for testing how alternative precipitation inputs affect simulated yield. This report documents the controlled rainfall-input experiment used to prove that path.</p>
 </section>
 <section id="objectives-and-study-design" class="level2">
 <h2 class="anchored" data-anchor-id="objectives-and-study-design">2. Objectives and study design</h2>

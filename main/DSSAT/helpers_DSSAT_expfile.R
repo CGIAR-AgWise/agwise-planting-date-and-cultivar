@@ -455,9 +455,11 @@ clamp_to_weather_start <- function(dates, min_weather_date) {
 
 
 # Create list of fertilizer flags for the Simulation Controls DSSAT information
-# PHOSP/POTAS need soil P/K data, so they're only on when explicitly requested
+# PHOSP/POTAS need soil P/K data, so they're only on when explicitly requested;
+# simulate_N / simulate_P turn the N / P balance on even with no fertilizer
 create_fertilizer_flags <- function(
-    NPK_ranges = NULL, template_df = NULL, simulate_P = FALSE, simulate_K = FALSE) {
+    NPK_ranges = NULL, template_df = NULL, simulate_P = FALSE, simulate_K = FALSE,
+    simulate_N = FALSE) {
   # Default flags
     fert_list <- list(NITRO = "N", PHOSP = "N", POTAS = "N", FERTI = "N")
   
@@ -476,7 +478,10 @@ create_fertilizer_flags <- function(
   if (!simulate_P) fert_list$PHOSP <- "N"
   if (!simulate_K) fert_list$POTAS <- "N"
   
+  # FERTI follows the applications, so it stays N when only simulate_N is on
   fert_list$FERTI <- if (any(unlist(fert_list[1:3]) == "Y")) "R" else "N"
+  if (simulate_N) fert_list$NITRO <- "Y"
+  if (simulate_P) fert_list$PHOSP <- "Y"
   
   return(fert_list)
 }

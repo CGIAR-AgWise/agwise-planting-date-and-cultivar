@@ -40,7 +40,7 @@ create_filex <- function(i, path.to.temdata, filex_temp, path.to.extdata, coords
                          varietyid, zone, level2 = NA, simple_fertilizer = FALSE,
                          fert_factorial_preset = FALSE, fert_grid_search = FALSE,
                          NPK_ranges = NULL, geneticfiles, dssat_model = NULL,
-                         index_soilwat = 1, simulate_P = FALSE, simulate_K = FALSE,
+                         index_soilwat = 1, simulate_P = FALSE, simulate_K = FALSE, simulate_N = FALSE,
                          soil_source = "ISRIC", soil_p_raster = NULL,
                          wsta_prefix = "WHTE", template_df = NULL,
                          plant_dates = NULL) {
@@ -56,6 +56,8 @@ create_filex <- function(i, path.to.temdata, filex_temp, path.to.extdata, coords
     path_pdates <- file.path(path.to.extdata, zone, exte_id, "onset_planting_dates.RDS")
 
     plant_dates <- readRDS(path_pdates)
+    # drop the onset rule/tier attributes; FILEX only needs the dates
+    attributes(plant_dates) <- list(class = "Date")
   }
   
   if (is.null(plant_dates)) {
@@ -118,7 +120,7 @@ create_filex <- function(i, path.to.temdata, filex_temp, path.to.extdata, coords
   
   fert_list <- create_fertilizer_flags(
     NPK_ranges = NPK_ranges, template_df = template_df,
-    simulate_P = simulate_P, simulate_K = simulate_K)
+    simulate_P = simulate_P, simulate_K = simulate_K, simulate_N = simulate_N)
   
   sc_df <- get_filex_simulationcontrols(file_x, plant_dates, number_years, fert_list)
   # SMODEL selects which crop routine DSCSM048 runs; the template's own value
@@ -147,11 +149,11 @@ create_filex <- function(i, path.to.temdata, filex_temp, path.to.extdata, coords
   
   treatments_df <- get_filex_treatments(file_x, fert_list)
 
-  # Fertilizer runs need soil P; datasourcing SOIL.SOL files have none, so
-  # add it through the FILEX soil analysis from the matching soil source
+  # Fertilizer and P runs need soil P; datasourcing SOIL.SOL files have none,
+  # so add it through the FILEX soil analysis from the matching soil source
   fert_mode <- simple_fertilizer || fert_grid_search || fert_factorial_preset
   soil_has_p <- !is.null(ex_profile$SLPX) && any(unlist(ex_profile$SLPX) > 0, na.rm = TRUE)
-  if (fert_mode && !soil_has_p) {
+  if ((fert_mode || simulate_P) && !soil_has_p) {
     if (soil_source != "ISRIC") {
       stop("Soil P for fertilizer runs is only implemented for ISRIC soils, got: ", soil_source)
     }
@@ -179,8 +181,10 @@ dssat.expfile <- function(
     complete_usecase, project_root, Planting_month_date = NULL,
     Harvest_month_date = NULL, varietyid, zone,
     index_soilwat = 1, create_RS_schedule = F) {
-  
-  
+
+  # Usecase value (0 = wilting point, 1 = field capacity) wins over the default
+  if (!is.null(complete_usecase$index_soilwat)) index_soilwat <- complete_usecase$index_soilwat
+
   Forecast <- complete_usecase$forecast
   country_code <- complete_usecase$country_code
   season <- complete_usecase$season
@@ -206,6 +210,7 @@ dssat.expfile <- function(
   template_df <- if (fert_factorial_preset) complete_usecase$fert_treatments_df else NULL
   simulate_P <- isTRUE(complete_usecase$simulate_P)
   simulate_K <- isTRUE(complete_usecase$simulate_K)
+  simulate_N <- isTRUE(complete_usecase$simulate_N)
   soil_p_raster <- complete_usecase$soil_p_raster
   
   message("Creating DSSAT exp file for variety: ", varietyid, ", zone: ", zone)
@@ -371,6 +376,7 @@ dssat.expfile <- function(
         index_soilwat = index_soilwat,
         simulate_P = simulate_P,
         simulate_K = simulate_K,
+        simulate_N = simulate_N,
         soil_source = Soil_source,
         soil_p_raster = soil_p_raster,
         template_df = template_df,

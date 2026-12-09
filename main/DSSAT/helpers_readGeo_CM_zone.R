@@ -841,135 +841,43 @@ get_ISDA_soilRDS <- function(
 }
 
 
-### Find season onset date and suggest planting dates after it ---- 
+### Find season onset date and suggest planting dates after it ----
+# The rule and its fallback tiers come from onset_rules.csv (onset_rules.R);
+# onset_tiers = NULL uses agwise_default. The search runs from the first day
+# of target_month for search_days days. The saved Date vector carries the
+# rule, tier and tier label as attributes.
 get_agronomic_onset_pdates <- function(
     Rainfall_i, target_month, pathOUT, n_alternative_pdates = 7, spacing = 7,
-    i, zone) {
-  
-  # Find the target year from the dataset to construct the start date
-  df_clean <- Rainfall_i %>% 
+    search_days = 49,
+    i, zone, onset_tiers = NULL) {
+
+  if (is.null(onset_tiers)) onset_tiers <- load_onset_rules("agwise_default")
+
+  df_clean <- Rainfall_i %>%
     mutate(Date = as.Date(Date)) %>%
     arrange(Date)
-  
+
   start_search_date <- df_clean %>%
     filter(month(Date) == target_month) %>%
     summarise(Date = min(Date)) %>%
     pull(Date)
-  
+
   if (length(start_search_date) == 0 || is.infinite(start_search_date))
     stop("Cannot find a valid date for the season onset")
-  
-  # Ensure that the onset is within a reasonable window
-  max_search_date <- start_search_date + (n_alternative_pdates * spacing)
-  
-  # 1. PRIMARY ATTEMPT
-  onset_date <- df_clean %>%
-    # Pre-compute rolling windows
-    mutate(
-      # 3-day rainfall sum (current day + next 2 days)
-      rain_3day = slide_index_dbl(RAIN, Date, sum, .before = 0, .after = 2, .complete = TRUE),
-      
-      is_dry_day = RAIN < 1,
-      
-      # 10-day dry day count (current day + next 9 days)
-      dry_10day_count = slide_index_sum(is_dry_day, Date, before = 0, after = 9, complete = TRUE)
-    ) %>%
-    
-    # Shift dry_10day_count forward by 3 days to look at the future window
-    mutate(
-      dry_10day_shifted = lead(dry_10day_count, 3)
-    ) %>%
-    
-    # Look ahead 20 days (from day i+3 to i+22) to find any 10-day dry spells
-    mutate(
-      future_dry_spell = slide_index_dbl(
-        dry_10day_shifted, Date, 
-        ~any(.x >= 10, na.rm = TRUE), 
-        .before = 0, .after = 19,  # Look across the 20-day block
-        .complete = FALSE
-      )
-    ) %>%
-    
-    # Filter for candidates starting ON or AFTER the first day of target_month
-    filter(
-      Date >= start_search_date,
-      Date <= max_search_date,
-      coalesce(rain_3day >= 20, FALSE),
-      !coalesce(future_dry_spell, FALSE)
-    ) %>%
-    
-    slice(1) %>% 
-    pull(Date)
-  
-  # 2. FALLBACK ATTEMPT (If primary fails)
-  if (length(onset_date) == 0) {
-    
-    message(paste0(
-      "*** WARNING: For zone = ", zone, " & pixel i = ", i, ", no date met the primary requirements:\n",
-      "    - 3-day rainfall sum >= 20 mm\n",
-      "    - No 10-day dry spells (>= 10 days with RAIN < 1 mm) in the next 20 days.\n",
-      "--> Requirements have been relaxed to:\n",
-      "    - 3-day rainfall sum >= 10 mm\n",
-      "    - No 10-day dry spells (>= 10 days with RAIN < 1 mm) in the next 15 days."
-    ))
-    
-    onset_date <- df_clean %>%
-      mutate(
-        rain_3day = slide_index_dbl(RAIN, Date, sum, .before = 0, .after = 2, .complete = TRUE),
-        is_dry_day = RAIN < 1,
-        dry_10day_count = slide_index_sum(is_dry_day, Date, before = 0, after = 9, complete = TRUE)
-      ) %>%
-      mutate(
-        dry_10day_shifted = lead(dry_10day_count, 3)
-      ) %>%
-      # Relaxed lookahead: Look ahead 15 days instead of 20
-      mutate(
-        future_dry_spell = slide_index_dbl(
-          dry_10day_shifted, Date, 
-          ~any(.x >= 10, na.rm = TRUE), 
-          .before = 0, .after = 14, 
-          .complete = FALSE
-        )
-      ) %>%
-      # Relaxed criteria: rain_3day >= 10 instead of 20
-      filter(
-        Date >= start_search_date,
-        Date <= max_search_date,
-        coalesce(rain_3day >= 10, FALSE), 
-        !coalesce(future_dry_spell, FALSE)
-      ) %>%
-      slice(1) %>% 
-      pull(Date)
+
+  on <- detect_onset(df_clean$RAIN, df_clean$Date, start_search_date, search_days, onset_tiers)
+  if (on$tier > 1) {
+    met <- if (on$label == "window_start") "no tier met; onset set to the search start" else
+      paste0("met tier ", on$tier, " (", on$label, "): ", describe_onset_tier(onset_tiers[on$tier, ]))
+    message("*** zone = ", zone, ", pixel i = ", i, ": primary onset rule (",
+            describe_onset_tier(onset_tiers[1, ]), ") not met; ", met)
   }
-  
-  
-  # 3. EMERGENCY FALLBACK (For ultra-dry pixels)
-  if (length(onset_date) == 0) {
-    message(paste0("! zone", zone, " i = ", i, ": "))
-    message("Using minimal criteria (3-day rain >= 3mm, ignoring dry-spell checks).")
-    
-    onset_date <- df_clean %>%
-      mutate(
-        rain_3day = slide_index_dbl(RAIN, Date, sum, .before = 0, .after = 2, .complete = TRUE)
-      ) %>%
-      filter(
-        Date >= start_search_date,
-        Date <= max_search_date,
-        coalesce(rain_3day >= 3, FALSE)  # Looks for the best micro-wet window
-      ) %>%
-      slice(1) %>% 
-      pull(Date)
-  }
-  
-  # 4. INPUT A BASIC VALUE  (In case all fail)
-  if (length(onset_date) == 0) {
-    message(paste0("!!! zone ",  zone, " i = ", i, ": Rainfall extremely low. Defaulting onset to target month start date."))
-    onset_date <- start_search_date
-  }
-  
-  # Calculate planting dates from whichever onset date was found
-  planting_dates <- onset_date + (0:n_alternative_pdates) * spacing
-  
+
+  planting_dates <- on$date + (0:n_alternative_pdates) * spacing
+  attr(planting_dates, "onset_rule") <- onset_tiers$rule[1]
+  attr(planting_dates, "onset_tier") <- on$tier
+  attr(planting_dates, "onset_tier_label") <- on$label
+
   output_path <- file.path(pathOUT, "onset_planting_dates.RDS")
   saveRDS(planting_dates, file = output_path)
 }

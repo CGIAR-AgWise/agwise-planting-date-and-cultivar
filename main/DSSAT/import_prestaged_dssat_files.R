@@ -20,11 +20,12 @@
 # checking the filesystem.
 resolve_prestaged_dssat_source_dir <- function(
     country_code, zone, season_year, use_case_name,
-    datasourcing_products_dir = "~/agwise-datasourcing/dataops/datasourcing/Data/Global_GeoData/Processed/products") {
+    datasourcing_products_dir = "~/agwise-datasourcing/dataops/datasourcing/Data/Global_GeoData/Processed/products",
+    kind = "forecast") {
 
   candidate_names <- c(
-    paste0(country_code, "_", zone, "_forecast", season_year, "_", use_case_name),
-    paste0(country_code, "_ADM1_", zone, "_forecast", season_year, "_", use_case_name)
+    paste0(country_code, "_", zone, "_", kind, season_year, "_", use_case_name),
+    paste0(country_code, "_ADM1_", zone, "_", kind, season_year, "_", use_case_name)
   )
   candidate_paths <- file.path(datasourcing_products_dir, candidate_names)
 
@@ -93,13 +94,12 @@ stage_prestaged_dssat_zone <- function(source_dir, target_dir, force_weather_ref
 # Reuses get_agronomic_onset_pdates() (helpers_readGeo_CM_zone.R) unmodified,
 # fed by the real RAIN/DATE series parsed out of each site's own WHTE####.WTH
 # file, so the real onset-detection algorithm runs on real data - nothing is
-# fabricated. DSSAT::read_wth() misparses this on-disk 4-digit-year DATE
-# format (e.g. "2026183") by exactly 100 years - confirmed against both
-# this repo's own generated files and imported ones - so the correction is
-# applied before handing dates to the onset function. Idempotent: sites that
+# fabricated. DSSAT::read_wth() misparses 4-digit-year dates such as
+# "2026183" by 100 years (but reads 19xx correctly), so dates are taken from
+# the file text (parse_wth_file) instead. Idempotent: sites that
 # already have onset_planting_dates.RDS are left untouched.
 generate_onset_dates_for_zone <- function(
-    target_dir, season_start_month, zone, mc_cores = 4) {
+    target_dir, season_start_month, zone, mc_cores = 4, n_after = 5, onset_tiers = NULL) {
 
   exte_dirs <- sort(list.files(target_dir, pattern = "^EXTE", full.names = FALSE))
   pending <- exte_dirs[!file.exists(file.path(target_dir, exte_dirs, "onset_planting_dates.RDS"))]
@@ -121,14 +121,19 @@ generate_onset_dates_for_zone <- function(
       return(paste0("FAILED read_wth: ", exte_name))
     }
 
-    wth_date <- as.Date(wth$DATE) + lubridate::years(100)
+    # Dates from the file text: read_wth() is only a century off for some
+    # years, and a blanket +100 years breaks on 29 Feb 2000 (no 29 Feb 2100)
+    wth_date <- parse_wth_file(wth_file)$dates
+    if (length(wth_date) != nrow(wth)) {
+      return(paste0("FAILED date parse: ", exte_name))
+    }
     Rainfall_i <- data.frame(Date = wth_date, RAIN = as.numeric(wth$RAIN))
 
     tryCatch({
       get_agronomic_onset_pdates(
         Rainfall_i = Rainfall_i, target_month = season_start_month,
-        pathOUT = pathOUT, n_alternative_pdates = 7, spacing = 7,
-        i = i, zone = zone)
+        pathOUT = pathOUT, n_alternative_pdates = n_after, spacing = 7,
+        i = i, zone = zone, onset_tiers = onset_tiers)
       "OK"
     }, error = function(e) paste0("FAILED onset: ", exte_name, " - ", conditionMessage(e)))
   }
@@ -232,16 +237,38 @@ resolve_spinup_source_dir <- function(complete_usecase, zone, products_dir, repo
   }
 
   # Several exports of the same init can exist on different grids (e.g. a
-  # 10 km "full" and a 5 km "sep_init"): prefer the one covering the most
-  # target sites, then one with a manifest, then the newest
+  # 10 km "full" and a 5 km "sep_init") or with different BC settings: prefer
+  # the one covering the most target sites, then one whose manifest matches
+  # this run's ensemble, obs window and wet-day threshold, then one with a
+  # manifest, then the newest
   target_keys <- wth_site_keys(target_dir)
   coverage <- vapply(found, function(d) mean(target_keys %in% wth_site_keys(d)), numeric(1))
   has_manifest <- file.exists(file.path(found, "manifest.json"))
-  ord <- order(-coverage, !has_manifest, -as.numeric(file.mtime(found)))
+  want_ensemble <- if (isTRUE(complete_usecase$ensemble_members)) "members" else "mean"
+  want_window <- complete_usecase$bc_obs_window %||% NA_character_
+  want_wt <- wet_threshold_key(wet_threshold_table(complete_usecase$bc_wet_threshold))
+  bc_match <- vapply(found, function(d) {
+    m <- file.path(d, "manifest.json")
+    if (!file.exists(m)) return(FALSE)
+    p <- jsonlite::fromJSON(m)$parameters
+    have_wt <- if (is.null(p$wet_threshold)) NULL else {
+      w <- jsonlite::fromJSON(p$wet_threshold)
+      wet_threshold_key(setNames(as.numeric(w[, 2]), w[, 1]))
+    }
+    identical(p$ensemble %||% "mean", want_ensemble) &&
+      identical(p$obs_window %||% NA_character_, want_window) &&
+      identical(have_wt, want_wt)
+  }, logical(1))
+  ord <- order(-coverage, !bc_match, !has_manifest, -as.numeric(file.mtime(found)))
+  best <- ord[1]
+  if (!bc_match[[best]]) {
+    warning("Spin-up export for zone '", zone, "' does not match this run's ensemble/obs window/wet threshold: ",
+            found[[best]], call. = FALSE)
+  }
   message(sprintf(
     "Spin-up weather for zone '%s' from: %s (covers %.0f%% of sites)",
-    zone, found[[ord[1]]], 100 * coverage[[ord[1]]]))
-  found[[ord[1]]]
+    zone, found[[best]], 100 * coverage[[best]]))
+  found[[best]]
 }
 
 # Prepend spin-up rows (window_start up to the day before each site's first
@@ -312,8 +339,11 @@ import_prestaged_dssat_files <- function(
   # force fresh .WTH/.SOL in rather than skipping on folder-count match.
   force_weather_refresh <- isTRUE(complete_usecase$reuse_existing_filex)
 
-  # Only lead-0 forecasts start on the init date and need a spin-up month
-  needs_spinup <- identical(as.integer(complete_usecase$lead_months %||% 1L), 0L)
+  # Only lead-0 forecasts start on the init date and need a spin-up month;
+  # observed weather already starts a month early
+  observed <- identical(complete_usecase$weather_mode, "observed")
+  needs_spinup <- !observed &&
+    identical(as.integer(complete_usecase$lead_months %||% 1L), 0L)
   if (needs_spinup) {
     if (!exists("forecast_init_from_usecase", mode = "function")) {
       source(file.path(repo_root, "usecases", "00_usecase_helpers.R"))
@@ -330,7 +360,8 @@ import_prestaged_dssat_files <- function(
       season_year = complete_usecase$season_year,
       use_case_name = complete_usecase$dssat_source_use_case_name %||%
         complete_usecase$use_case_name,
-      datasourcing_products_dir = products_dir)
+      datasourcing_products_dir = products_dir,
+      kind = if (observed) "observed" else "forecast")
 
     target_dir <- file.path(path.to.extdata, zone)
     stage_prestaged_dssat_zone(
@@ -345,7 +376,9 @@ import_prestaged_dssat_files <- function(
     }
     generate_onset_dates_for_zone(
       target_dir = target_dir, season_start_month = complete_usecase$season_start_month,
-      zone = zone)
+      zone = zone, n_after = complete_usecase$n_planting_dates_after_onset %||% 5,
+      onset_tiers = load_onset_rules(complete_usecase$onset_rule %||% "agwise_default",
+                                     complete_usecase$onset_dry_mm))
   }
   invisible(NULL)
 }

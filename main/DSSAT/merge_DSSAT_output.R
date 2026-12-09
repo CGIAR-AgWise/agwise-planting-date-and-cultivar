@@ -103,7 +103,7 @@ add_fertilizer_columns <- function(results_df, complete_usecase) {
 
 merge_DSSAT_output <- function(
     complete_usecase, country, useCaseName, Crop, project_root, Soil_source, AOI = F,
-    season = NULL, varietyids, zone_folder = T, level2_folder = F) {
+    season = NULL, varietyids, zone_folder = T, level2_folder = F, save = TRUE) {
   
   usecase_dir <- project_usecase_dir(project_root, country, useCaseName)
   all_results <- data.frame()
@@ -201,6 +201,8 @@ merge_DSSAT_output <- function(
     all_results, project_root, country, useCaseName, Crop, complete_usecase)
   all_results <- add_fertilizer_columns(all_results, complete_usecase)
   all_results <- add_onset_dates(all_results)
+  # save = FALSE: the caller saves (e.g. one file per ensemble member)
+  if (!save) return(all_results)
   
   if (AOI) {
     dir_path <- file.path(usecase_dir, Crop, "result", "DSSAT", "AOI")

@@ -30,7 +30,8 @@
 process_grid_element <- function(
     i, country, path.to.extdata, path.to.temdata, TemperatureMax,
     TemperatureMin, SolarRadiation, Rainfall, coords, Soil, AOI, varietyid,
-    zone, level2 = NA, Depth = c(5, 15, 30, 60, 100, 200), fc_month) {
+    zone, level2 = NA, Depth = c(5, 15, 30, 60, 100, 200), fc_month, n_after = 5,
+    onset_tiers = NULL) {
 
   pathOUT <- define_pathOUT(path.to.extdata = path.to.extdata, i = i,
                             zone = zone, level2 = level2)
@@ -62,7 +63,8 @@ process_grid_element <- function(
   # Get planting dates from season onset date
   get_agronomic_onset_pdates(
     Rainfall_i, target_month = fc_month, pathOUT = pathOUT,
-    n_alternative_pdates = 7, spacing = 7, i = i, zone = zone)
+    n_alternative_pdates = n_after, spacing = 7, i = i, zone = zone,
+    onset_tiers = onset_tiers)
   
   # Add station information
   general_new <- get_DSSAT_WTH_header(tst = tst, location = location, i = i, coords = coords)
@@ -316,6 +318,9 @@ readGeo_CM_zone <- function(
   
   plan_multisession(per_worker_gb = 3)
   
+  # Loaded here so parallel workers get the tiers as data
+  onset_tiers <- load_onset_rules(complete_usecase$onset_rule %||% "agwise_default",
+                                  complete_usecase$onset_dry_mm)
   messages_list <- future_lapply(
     indices,
     function(i) {
@@ -329,7 +334,9 @@ readGeo_CM_zone <- function(
         TemperatureMin = TemperatureMin, SolarRadiation = SolarRadiation,
         Rainfall = Rainfall, coords = coords, Soil = Soil, AOI = AOI,
         varietyid = varietyid, zone = zone, level2 = level2, Depth = Depth, 
-        fc_month = fc_month
+        fc_month = fc_month,
+        n_after = complete_usecase$n_planting_dates_after_onset %||% 5,
+        onset_tiers = onset_tiers
       )
       
       end_msg <- paste(

@@ -9,9 +9,9 @@
 ###############################################################################
 
 ### Bias-corrected PRCP cubes for one init, with their lat/lon extent
-bc_prcp_files <- function(products_dir, year, month) {
+bc_prcp_files <- function(products_dir, year, month, suffix = "") {
   files <- Sys.glob(file.path(
-    path.expand(products_dir), "*", sprintf("Seasonal_PRCP_i%02d_%d_BC.nc", month, year)))
+    path.expand(products_dir), "*", sprintf("Seasonal_PRCP_i%02d_%d_BC%s.nc", month, year, suffix)))
   if (length(files) == 0) return(NULL)
   do.call(rbind, lapply(files, function(f) {
     nc <- ncdf4::nc_open(f)
@@ -80,8 +80,8 @@ read_bc_prcp_at_points <- function(file, lat, lon, member_block = 13, time_block
 # bbox. Cubes of neighbouring countries overlap it and their QDM values differ
 # slightly, so a per-point choice is only the fallback, for older per-zone
 # runs that have no single cube covering everything.
-bc_daily_rain_for_init <- function(pts, year, month, products_dir) {
-  cubes <- bc_prcp_files(products_dir, year, month)
+bc_daily_rain_for_init <- function(pts, year, month, products_dir, suffix = "") {
+  cubes <- bc_prcp_files(products_dir, year, month, suffix)
   if (is.null(cubes)) {
     stop(sprintf("No Seasonal_PRCP_i%02d_%d_BC.nc under %s", month, year, products_dir))
   }
@@ -143,7 +143,8 @@ aoi_grid_points <- function(
 # on a cell edge may land in the neighbouring cell (<= 0.3 mm/day seen).
 # lead_months = 0 runs splice the previous init's month in front of the
 # current init (see import_prestaged_dssat_files.R), so the same is done here.
-extract_bc_daily_rain <- function(points, init_year, init_month, lead_months, products_dir) {
+extract_bc_daily_rain <- function(points, init_year, init_month, lead_months, products_dir,
+                                  suffix = "") {
   pts <- if (all(c("lat", "lon") %in% names(points))) {
     unique(data.frame(XLAT = points$XLAT, LONG = points$LONG, lat = points$lat, lon = points$lon))
   } else {
@@ -151,12 +152,12 @@ extract_bc_daily_rain <- function(points, init_year, init_month, lead_months, pr
   }
   init_date <- as.Date(sprintf("%d-%02d-01", init_year, init_month))
   message("Extracting bias-corrected daily rain for ", nrow(pts), " point(s), init ", init_date)
-  rain <- bc_daily_rain_for_init(pts, init_year, init_month, products_dir)
+  rain <- bc_daily_rain_for_init(pts, init_year, init_month, products_dir, suffix)
   rain <- rain[rain$DATE >= init_date, ]
   if (identical(as.integer(lead_months), 0L)) {
     prev <- seq(init_date, by = "-1 month", length.out = 2)[2]
     spinup <- bc_daily_rain_for_init(
-      pts, as.integer(format(prev, "%Y")), as.integer(format(prev, "%m")), products_dir)
+      pts, as.integer(format(prev, "%Y")), as.integer(format(prev, "%m")), products_dir, suffix)
     rain <- rbind(spinup[spinup$DATE < init_date, ], rain)
   }
   rain[order(rain$XLAT, rain$LONG, rain$DATE), ]
@@ -218,7 +219,9 @@ write_daily_rain <- function(
   rain <- extract_bc_daily_rain(
     points, init_year = init$year, init_month = init$month,
     lead_months = as.integer(complete_usecase$lead_months %||% 1L),
-    products_dir = products_dir)
+    products_dir = products_dir,
+    # bc_obs_window = "season" cubes are written as *_BC_season.nc
+    suffix = if (identical(complete_usecase$bc_obs_window, "season")) "_season" else "")
   out_path <- file.path(output_dir, paste0(base_filename, "_daily_rain.RDS"))
   saveRDS(rain, out_path)
   message("Daily rain saved to: ", out_path)

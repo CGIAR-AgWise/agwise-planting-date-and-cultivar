@@ -1,0 +1,179 @@
+#!/usr/bin/env Rscript
+###############################################################################
+# Script: build_members_dashboard_store.R
+# Purpose: Consolidate the recommendation datasets of ensemble-member runs
+#          (members_recommendations.R, written to
+#          <usecase>/<Crop>/result/DSSAT/AOI/members/recommendations/) into one
+#          partitioned Parquet store for members_dashboard_app/, the members
+#          counterpart of build_dashboard_store.R. Three datasets, each
+#          partitioned by country/crop/usecase:
+#            options/          point x option statistics and both ranks
+#            recommendations/  point: yield-maximising and careful choices
+#            member_yields/    point x option x member yields (drill-downs)
+#          plus metadata/<usecase>__<crop>.json, and the Season outlook tables
+#          from the members' daily rain (members_rain_outlook.R):
+#            outlook_weekly/ outlook_site/ outlook_planting/
+#          Rebuilt from scratch on every run, then the laptop bundle is
+#          repackaged (unless --skip-bundle).
+#
+# Usage:
+#   Rscript main/dashboard/build_members_dashboard_store.R [--usecases <dir1,dir2,...>] [--skip-bundle]
+#
+#   --usecases    usecase directory basenames under data/usecases/ (e.g.
+#                 useCase_Malawi_members_nov_govdates_2cult_drystart); default:
+#                 every usecase with a members recommendations dataset.
+#   --skip-bundle don't repackage data/usecases/results/members_dashboard_app_bundle(.zip)
+#   --skip-outlook  don't build the Season outlook tables
+#   --keep-past-dates keep planting dates that have passed; by default options
+#                 planted before (today - --past-days, default 3) are dropped,
+#                 today being the day this script runs
+#   --products-dir  agwise-datasourcing products folder holding the members' weather
+###############################################################################
+
+suppressPackageStartupMessages({
+  library(arrow)
+  library(dplyr)
+})
+
+file_arg <- grep("^--file=", commandArgs(FALSE), value = TRUE)
+script_dir <- if (length(file_arg)) dirname(normalizePath(sub("^--file=", "", file_arg[[1]]))) else
+  normalizePath("main/dashboard")
+repo_root <- normalizePath(file.path(script_dir, "..", ".."))
+cli <- commandArgs(trailingOnly = TRUE)
+i <- which(cli == "--usecases")
+usecases_filter <- if (length(i) == 1 && i < length(cli)) trimws(strsplit(cli[[i + 1]], ",")[[1]]) else NULL
+`%||%` <- function(a, b) if (is.null(a)) b else a
+i <- which(cli == "--products-dir")
+products_dir <- path.expand(if (length(i) == 1 && i < length(cli)) cli[[i + 1]] else
+  "~/agwise-datasourcing/dataops/datasourcing/Data/Global_GeoData/Processed/products")
+build_outlook <- !("--skip-outlook" %in% cli)
+i <- which(cli == "--past-days")
+past_days <- if (length(i) == 1 && i < length(cli)) as.integer(cli[[i + 1]]) else 3L
+pdat_cutoff <- if ("--keep-past-dates" %in% cli) NA else Sys.Date() - past_days
+if (!is.na(pdat_cutoff)) message("Dropping planting dates before ", pdat_cutoff, " (today - ", past_days, " days)")
+# Rains-start rule for the outlook; the members are bias-corrected to CHIRPS,
+# so the dry-day threshold is the CHIRPS-calibrated one
+OUTLOOK_ONSET_RULE <- "dccms"
+OUTLOOK_DRY_MM <- 3
+source(file.path(repo_root, "main/DSSAT/onset_rules.R"))
+options(agwise.onset_rules_csv = file.path(repo_root, "main/DSSAT/onset_rules.csv"))
+source(file.path(script_dir, "members_rain_outlook.R"))
+
+usecases_dir <- file.path(repo_root, "data", "usecases")
+results_dir <- file.path(usecases_dir, "results")
+store_dir <- file.path(results_dir, "members_dashboard_store")
+
+# Fixed-depth lookup (no recursive walk through the per-point transform/ trees)
+usecase_dirs <- if (is.null(usecases_filter)) list.dirs(usecases_dir, recursive = FALSE) else
+  file.path(usecases_dir, usecases_filter)
+missing <- usecase_dirs[!dir.exists(usecase_dirs)]
+if (length(missing)) stop("Usecase director(ies) not found: ", paste(basename(missing), collapse = ", "))
+rec_dirs <- unlist(lapply(usecase_dirs, function(u) {
+  d <- file.path(list.dirs(u, recursive = FALSE), "result", "DSSAT", "AOI", "members", "recommendations")
+  d[file.exists(file.path(d, "options.parquet"))]
+}))
+if (length(rec_dirs) == 0) stop("No members recommendation datasets found - run members_recommendations.R first.")
+
+if (dir.exists(store_dir)) unlink(store_dir, recursive = TRUE)
+dir.create(file.path(store_dir, "metadata"), recursive = TRUE)
+
+tables <- c("options", "recommendations", "member_yields")
+outlook <- c("outlook_weekly", "outlook_site", "outlook_planting")
+parts <- setNames(vector("list", length(c(tables, outlook))), c(tables, outlook))
+export_cache <- list()
+tiers <- load_onset_rules(OUTLOOK_ONSET_RULE, OUTLOOK_DRY_MM)
+for (d in rec_dirs) {
+  meta <- jsonlite::fromJSON(file.path(d, "metadata.json"))
+  usecase_dir <- dirname(dirname(dirname(dirname(dirname(dirname(d))))))
+  usecase <- basename(usecase_dir)
+  message(sprintf("  %-12s %-8s %s (%d points, %d members)", meta$country, meta$crop, usecase,
+                  meta$n_points, meta$forecast$n_members))
+  for (t in tables) {
+    x <- arrow::read_parquet(file.path(d, paste0(t, ".parquet")))
+    if (!is.na(pdat_cutoff) && t == "options") {
+      x <- x[as.Date(x$PDAT) >= pdat_cutoff, ]
+      kept <- unique(x[, c("XLAT", "LONG", "Cultivar", "week")])
+    }
+    if (!is.na(pdat_cutoff) && t == "member_yields") {
+      x <- dplyr::semi_join(x, kept, by = c("XLAT", "LONG", "Cultivar", "week"))
+    }
+    x$country <- meta$country; x$crop <- meta$crop; x$usecase <- usecase
+    parts[[t]] <- c(parts[[t]], list(x))
+  }
+  if (build_outlook) {
+    opts <- as.data.frame(arrow::read_parquet(file.path(d, "options.parquet")))
+    iso3 <- countrycode::countrycode(meta$country, "country.name", "iso3c")
+    zones <- sort(unique(opts$zone))
+    yr <- meta$forecast$season_year
+    export <- outlook_export_name(usecase_dir, repo_root, products_dir, iso3, zones[1], yr)
+    if (is.na(export)) {
+      warning("No members weather export found for ", usecase, " - no Season outlook for it")
+    } else {
+      key <- paste(iso3, yr, export)
+      if (is.null(export_cache[[key]])) {
+        d0 <- as.Date(sprintf("%d-%02d-01", yr, meta$forecast$season_start_month))
+        ex <- read_export_rain(products_dir, iso3, zones, yr, export, d0)
+        export_cache[[key]] <- list(ex = ex, tabs = outlook_tables(ex, tiers))
+      }
+      ol <- build_rain_outlook(export_cache[[key]]$ex, export_cache[[key]]$tabs, opts)
+      if (!is.na(pdat_cutoff)) ol$planting <- ol$planting[as.Date(ol$planting$PDAT) >= pdat_cutoff, ]
+      for (t in names(ol)) {
+        x <- ol[[t]]; x$country <- meta$country; x$crop <- meta$crop; x$usecase <- usecase; x$weather_export <- export
+        parts[[paste0("outlook_", t)]] <- c(parts[[paste0("outlook_", t)]], list(x))
+      }
+    }
+  }
+  file.copy(file.path(d, "metadata.json"),
+            file.path(store_dir, "metadata", paste0(usecase, "__", meta$crop, ".json")))
+}
+for (t in c(tables, outlook)) {
+  if (length(parts[[t]]) == 0) next
+  arrow::write_dataset(dplyr::bind_rows(parts[[t]]), file.path(store_dir, t), format = "parquet",
+                       partitioning = c("country", "crop", "usecase"))
+}
+if (build_outlook) {
+  jsonlite::write_json(list(
+    rains_start = sprintf("%s rule of main/DSSAT/onset_rules.csv (%s), dry day < %g mm, searched over the first %d days",
+                          OUTLOOK_ONSET_RULE, describe_onset_tier(tiers[1, ]), OUTLOOK_DRY_MM, OUTLOOK_SEARCH_DAYS),
+    rains_end = sprintf("first day from day %d with < %g mm over %d days", OUTLOOK_END$from, OUTLOOK_END$mm, OUTLOOK_END$days),
+    dry_spell = sprintf("%d or more days in a row with < %g mm", OUTLOOK_SPELL$days, OUTLOOK_SPELL$mm),
+    after_planting_days = OUTLOOK_AFTER_PLANTING),
+    file.path(store_dir, "metadata", "outlook_definitions.json"), auto_unbox = TRUE, pretty = TRUE)
+}
+jsonlite::write_json(list(built = as.character(Sys.Date()),
+                          planting_date_cutoff = if (is.na(pdat_cutoff)) NULL else as.character(pdat_cutoff),
+                          past_days = past_days),
+                     file.path(store_dir, "metadata", "store_info.json"), auto_unbox = TRUE, pretty = TRUE, null = "null")
+message("Members dashboard store written to: ", store_dir)
+message("Run the app with: shiny::runApp('main/dashboard/members_dashboard_app')")
+
+### Laptop bundle: app + store + level-0 GADM outlines of the countries in it
+if (!("--skip-bundle" %in% cli)) {
+  bundle <- file.path(results_dir, "members_dashboard_app_bundle")
+  if (dir.exists(bundle)) unlink(bundle, recursive = TRUE)
+  dir.create(file.path(bundle, "data"), recursive = TRUE)
+  file.copy(file.path(script_dir, "members_dashboard_app", "app.R"), bundle)
+  file.copy(store_dir, file.path(bundle, "data"), recursive = TRUE)
+  countries <- unique(unlist(lapply(parts$recommendations, function(x) unique(x$country))))
+  for (cn in countries) {
+    iso3 <- suppressWarnings(countrycode::countrycode(cn, "country.name", "iso3c"))
+    src <- file.path(repo_root, "data", "countries", iso3, "admin", "gadm", paste0("gadm41_", iso3, "_0_pk.rds"))
+    if (is.na(iso3) || !file.exists(src)) { warning("No cached boundary for ", cn); next }
+    dst <- file.path(bundle, "data", "countries", iso3, "admin", "gadm")
+    dir.create(dst, recursive = TRUE)
+    file.copy(src, dst)
+  }
+  writeLines(c(
+    "Members dashboard: planting-date and cultivar recommendations from forecast members. Each side of",
+    "the page picks a model run (nutrient scenario, bias correction, planting dates) and a farmer strategy.",
+    "", "Run in R from this folder:", "  shiny::runApp('.')", "",
+    "Packages: shiny, arrow, dplyr, leaflet, plotly, DT, countrycode, sf, terra, maps."),
+    file.path(bundle, "README.txt"))
+  zip_file <- paste0(bundle, ".zip")
+  if (file.exists(zip_file)) file.remove(zip_file)
+  old <- setwd(results_dir)
+  utils::zip(basename(zip_file), basename(bundle), flags = "-rq")
+  setwd(old)
+  message("Bundle: ", bundle, " and ", zip_file,
+          sprintf(" (%.1f MB)", file.info(zip_file)$size / 1e6))
+}

@@ -31,12 +31,15 @@ load_dssat_defaults <- function(usecase, repo_root) {
     fert_method           = "AP002",
     fert_depth            = 5,
     fert_treatments_file  = NULL,
-    # No soil P/K data in the current soil sources - keep P/K unsimulated
-    # unless the soil files support it.
+    # P balance (PHOSP = Y), soil P from soil_p_raster (ISRIC soils only),
+    # with or without fertilizer. No soil K data, so K stays off.
     simulate_P            = FALSE,
     simulate_K            = FALSE,
+    # Soil N balance (NITRO = Y) with no fertilizer mode: N-limited yields on
+    # soil N alone. FALSE keeps N off when nothing is applied (water-limited).
+    simulate_N            = FALSE,
     # ISRIC AfSoilGrids250m Mehlich-3 P (0-30 cm), used to add soil P to the
-    # FILEX when a fertilizer mode is on and SOIL.SOL has no P block.
+    # FILEX when a fertilizer mode or simulate_P is on and SOIL.SOL has no P block.
     soil_p_raster         = "~/agwise-datasourcing/dataops/datasourcing/Data/Global_GeoData/Landing/Soil/soilGrids/af_p_0-30cm_30s.tif",
     # Optional, ranks fertilizer treatments by net return when the
     # treatments file has a cost column.
@@ -44,11 +47,25 @@ load_dssat_defaults <- function(usecase, repo_root) {
     season              = 1,
     path_in_zone        = TRUE,
     level2              = NA,
-    index_soilwat       = 1,
+    # Per-zone wet-day threshold before QDM ("zone=mm" items; unlisted
+    # zones 0) and the admin level of those zones - see run_datasourcing_export.R
+    bc_wet_threshold    = NULL,
+    bc_wet_threshold_admin_level = 1,
+    # Initial soil water, 0 = wilting point, 1 = field capacity; 0 matches
+    # the end of the dry season
+    index_soilwat       = 0,
     id                  = "TLID",
     planting_month_date = NULL,
     harvest_month_date  = NULL,
     planting_window     = 7,
+    # Weekly planting dates after the onset (or table) date; onset + 5 = 6 dates
+    n_planting_dates_after_onset = 5,
+    # First planting date, one of three sources: planting_dates_file (a
+    # table, below) when set; otherwise the onset detected with onset_rule,
+    # a rule in onset_rules.csv (agwise_default or dccms). onset_dry_mm
+    # replaces the rule's dry-day threshold (mm), e.g. for CHIRPS.
+    onset_rule          = "agwise_default",
+    onset_dry_mm        = NULL,
     use_crop_mask       = FALSE,
     build_dashboard     = TRUE,
     skip_weather_soil_creation = FALSE,
@@ -83,7 +100,19 @@ load_dssat_defaults <- function(usecase, repo_root) {
     resolution_km = 5,
     # Reuse another usecase's pre-staged export (e.g. a derived test
     # usecase) instead of generating a new one.
-    dssat_source_use_case_name = NULL
+    dssat_source_use_case_name = NULL,
+    # CSV of first planting dates per point, used instead of onset
+    # detection (see planting_dates_from_file.R for the companion keys).
+    planting_dates_file = NULL,
+    # QDM observation sample when generating via agwise-datasourcing:
+    # NULL = its default (calendar years); "season" needs a data_sourcing
+    # checkout with that option, set with datasourcing_repo_dir.
+    bc_obs_window = NULL,
+    datasourcing_repo_dir = NULL,
+    # Run DSSAT once per forecast ensemble member instead of on the
+    # ensemble mean (run_members.R); members_subset limits it, e.g. 0:4.
+    ensemble_members = FALSE,
+    members_subset = NULL
   )
   
   # Combine keeping user choices first
@@ -201,6 +230,8 @@ run_dssat_pipeline <- function(
   source(file.path(repo_root, "main/DSSAT/common_helpers.R"))
   source(file.path(repo_root, "main/DSSAT/readGeo_CM_zone.R"))
   source(file.path(repo_root, "main/DSSAT/helpers_readGeo_CM_zone.R"))
+  source(file.path(repo_root, "main/DSSAT/onset_rules.R"))
+  options(agwise.onset_rules_csv = file.path(repo_root, "main/DSSAT/onset_rules.csv"))
   source(file.path(repo_root, "main/DSSAT/import_prestaged_dssat_files.R"))
   source(file.path(repo_root, "main/DSSAT/run_datasourcing_export.R"))
   source(file.path(repo_root, "main/DSSAT/DSSAT_expfile.R"))
@@ -211,9 +242,19 @@ run_dssat_pipeline <- function(
   source(file.path(repo_root, "main/DSSAT/helpers_DSSAT_analyze_results.R"))
   source(file.path(repo_root, "main/DSSAT/get_pdate_cultivar_recommendation.R"))
   source(file.path(repo_root, "main/DSSAT/bc_daily_rain.R"))
+  source(file.path(repo_root, "main/DSSAT/planting_dates_from_file.R"))
+  source(file.path(repo_root, "main/DSSAT/run_members.R"))
+  source(file.path(repo_root, "main/DSSAT/members_probabilistic.R"))
+  source(file.path(repo_root, "main/DSSAT/members_recommendations.R"))
   
   # Expand usecase forecast config with DSSAT default config
   complete_usecase <- load_dssat_defaults(usecase, repo_root)
+  if (is.null(complete_usecase$planting_dates_file)) {
+    tiers <- load_onset_rules(complete_usecase$onset_rule, complete_usecase$onset_dry_mm)
+    message("Onset rule '", complete_usecase$onset_rule, "': ", describe_onset_tier(tiers[1, ]))
+  } else {
+    message("Planting dates from ", complete_usecase$planting_dates_file, " (onset rule not used)")
+  }
   
   # Extract Variables from Config context ---
   zones  <- complete_usecase$zones
@@ -273,6 +314,13 @@ run_dssat_pipeline <- function(
       varietyids  = varietyids
     )
   }
+
+  # Planting dates from a table replace the detected onset dates
+  if (!is.null(complete_usecase$planting_dates_file)) {
+    write_planting_dates_from_file(
+      complete_usecase, repo_root,
+      n_alternative_pdates = complete_usecase$n_planting_dates_after_onset)
+  }
   
   
   # --- STEP 2: Create DSSAT Input Files ---
@@ -300,11 +348,21 @@ run_dssat_pipeline <- function(
   if (exists("future::plan")) future::plan(future::sequential)
 
   # --- STEP 3: Run DSSAT Simulations ---
-  # Every site has 8 onset planting dates x the same fertilizer treatments
+  # Every site has the same planting dates x the same fertilizer treatments
   n_fert <- get_n_fert_treatments(complete_usecase)
-  TRT <- 1:(8 * n_fert)
-  message("Running DSSAT simulations... ", length(TRT), " treatments per site (8 planting dates x ",
+  n_pd <- complete_usecase$n_planting_dates_after_onset + 1
+  TRT <- 1:(n_pd * n_fert)
+  message("Running DSSAT simulations... ", length(TRT), " treatments per site (", n_pd, " planting dates x ",
           n_fert, " fertilizer treatment(s))")
+
+  # Ensemble members: one DSSAT run per member, then the probabilistic
+  # outputs instead of Steps 4-6 (no ranking exports, rain maps or dashboard)
+  if (isTRUE(complete_usecase$ensemble_members)) {
+    all_members <- run_members_dssat(complete_usecase, repo_root, TRT)
+    write_members_probabilistic(complete_usecase, repo_root, all_members)
+    write_members_recommendations(complete_usecase, repo_root, all_members)
+    return(invisible(all_members))
+  }
 
   # Logged per-zone (appending) - see Step 1's comment for why. This is the
   # step that previously crashed mid-run with no tryCatch and no log at all

@@ -61,6 +61,20 @@ cpu_pct_tree <- function(pid) {
   sum(vals, na.rm = TRUE)
 }
 
+# Bytes read+written by the process tree. A run waiting in the CDS queue is
+# silent and idle but keeps polling the server, so its I/O still grows; the
+# documented deadlock does no I/O.
+io_bytes_tree <- function(pid) {
+  children <- suppressWarnings(system2("pgrep", c("-P", as.character(pid)), stdout = TRUE, stderr = FALSE))
+  total <- 0
+  for (p in c(pid, as.integer(children))) {
+    io <- tryCatch(suppressWarnings(readLines(file.path("/proc", p, "io"), warn = FALSE)), error = function(e) character(0))
+    v <- suppressWarnings(as.numeric(sub("^\\w+: ", "", grep("^(rchar|wchar):", io, value = TRUE))))
+    total <- total + sum(v, na.rm = TRUE)
+  }
+  total
+}
+
 # Kill exactly this call's process tree (the launched pid and its own
 # children) - NOT a blanket `pkill -f <command substring>`, which would also
 # kill any OTHER concurrently-running call with the same command string
@@ -75,7 +89,8 @@ kill_process_tree <- function(pid) {
 
 ad_forecast_to_dssat_with_retry <- function(
     points, init_month, forecast_year, calib_years, bbox, country_name,
-    out_dir, ensemble = "mean", stall_secs = 1200, poll_secs = 20,
+    out_dir, ensemble = "mean", obs_window = NULL, wet_threshold = NULL,
+    wet_threshold_admin_level = 1, stall_secs = 1200, poll_secs = 20,
     cpu_active_pct = 1.0, max_attempts = 3, throttle_wait_secs = 600) {
 
   points_csv <- points
@@ -91,6 +106,11 @@ ad_forecast_to_dssat_with_retry <- function(
             "--out-dir", out_dir,
             "--country-name", country_name,
             "--bbox", paste(bbox, collapse = ","))
+  if (!is.null(obs_window)) args <- c(args, "--obs-window", obs_window)
+  if (!is.null(wet_threshold)) {
+    args <- c(args, "--wet-threshold", wet_threshold,
+              "--wet-threshold-admin-level", as.character(wet_threshold_admin_level))
+  }
 
   for (attempt in seq_len(max_attempts)) {
     out_file <- tempfile(fileext = ".log")
@@ -114,6 +134,7 @@ ad_forecast_to_dssat_with_retry <- function(
     last_byte_size <- 0
     lines_streamed <- 0
     last_change <- Sys.time()
+    last_io <- 0
     stalled <- FALSE
     repeat {
       Sys.sleep(poll_secs)
@@ -133,7 +154,10 @@ ad_forecast_to_dssat_with_retry <- function(
       }
 
       cpu_active <- cpu_pct_tree(pid) > cpu_active_pct
-      if (output_grew || cpu_active) {
+      cur_io <- io_bytes_tree(pid)
+      io_active <- cur_io > last_io
+      last_io <- cur_io
+      if (output_grew || cpu_active || io_active) {
         last_change <- Sys.time()
       }
       if (as.numeric(Sys.time() - last_change, units = "secs") > stall_secs) {
@@ -144,7 +168,7 @@ ad_forecast_to_dssat_with_retry <- function(
 
     if (stalled) {
       message(
-        "  agwise-data forecast-to-dssat produced no output AND no CPU ",
+        "  agwise-data forecast-to-dssat produced no output, CPU or I/O ",
         "activity for ", stall_secs, "s (attempt ", attempt, "/", max_attempts,
         ") - treating as a genuine stall, killing and retrying...")
       kill_process_tree(pid)
@@ -162,7 +186,7 @@ ad_forecast_to_dssat_with_retry <- function(
     }
     # CDS throttles queued requests per dataset; already-fetched chunks are
     # cached, so wait and retry instead of failing the whole usecase
-    if (attempt < max_attempts && any(grepl("queued requests for this dataset is temporarily limited", out))) {
+    if (attempt < max_attempts && any(grepl("queued requests for this dataset (is temporarily limited|has been reached)", out))) {
       wait_secs <- throttle_wait_secs * attempt
       message("  CDS queue limit hit (attempt ", attempt, "/", max_attempts,
               ") - retrying in ", wait_secs, "s...")
@@ -188,6 +212,66 @@ ad_forecast_to_dssat_with_retry <- function(
 # <year>_<usecase> layout resolve_prestaged_dssat_source_dir() already knows
 # how to find. Idempotent: skips generation (message only) if that folder
 # already has EXTE#### sites, so re-running a usecase never re-downloads.
+### bc_wet_threshold: per-zone wet-day threshold (mm) applied to the forecast
+# rain before QDM in agwise-datasourcing, as "zone=mm" list items in the
+# usecase (zones not listed get 0, or the "*" item). Returns a named numeric
+# vector, NULL when absent.
+wet_threshold_table <- function(items) {
+  if (is.null(items) || length(items) == 0) return(NULL)
+  items <- trimws(unlist(items))
+  bad <- !grepl("^.+=[[:space:]]*[0-9.]+$", items)
+  if (any(bad)) stop("bc_wet_threshold items must be 'zone=mm', got: ", paste(items[bad], collapse = ", "))
+  setNames(as.numeric(sub("^.*=", "", items)), trimws(sub("=[^=]*$", "", items)))
+}
+
+# Comparable form: names case-folded, entries equal to the default dropped,
+# NULL when nothing is above 0 (same meaning as no threshold)
+wet_threshold_key <- function(tab) {
+  if (is.null(tab) || !any(tab > 0)) return(NULL)
+  names(tab) <- tolower(names(tab))
+  default <- if ("*" %in% names(tab)) tab[["*"]] else 0
+  keep <- tab[names(tab) != "*" & tab != default]
+  if (default > 0) keep <- c(keep, "*" = default)
+  keep[order(names(keep))]
+}
+
+# CLI string for agwise-data, after checking every zone is one of the usecase's
+wet_threshold_arg <- function(complete_usecase) {
+  tab <- wet_threshold_table(complete_usecase$bc_wet_threshold)
+  if (is.null(tab)) return(NULL)
+  zones <- setdiff(names(tab), "*")
+  unknown <- zones[!tolower(zones) %in% tolower(unlist(complete_usecase$zones))]
+  if (length(unknown) > 0) {
+    stop("bc_wet_threshold zone(s) not among the usecase zones: ", paste(unknown, collapse = ", "))
+  }
+  if (!any(tab > 0)) return(NULL)
+  paste0(names(tab), "=", tab, collapse = ";")
+}
+
+### weather_mode: observed runs a past season on observed weather instead of
+# the forecast. The window starts a month before season_start_month (the
+# same spin-up month a lead-0 forecast gets) and spans
+# observed_weather_months (default 9, i.e. Oct-Jun for a November start).
+is_observed_weather <- function(complete_usecase) {
+  identical(complete_usecase$weather_mode, "observed")
+}
+
+observed_weather_window <- function(complete_usecase) {
+  start <- as.Date(sprintf("%d-%02d-01", as.integer(complete_usecase$season_year),
+                           as.integer(complete_usecase$season_start_month))) %m-% months(1)
+  n_months <- as.integer(complete_usecase$observed_weather_months %||% 9L)
+  end <- (start %m+% months(n_months)) - 1
+  format(c(start, end), "%Y-%m-%d")
+}
+
+# Export folder name: <ISO3>_<Zone>_forecast<year>_<suffix>, or
+# _observed<year>_ for observed weather
+prestaged_export_name <- function(complete_usecase, zone, out_suffix) {
+  kind <- if (is_observed_weather(complete_usecase)) "_observed" else "_forecast"
+  paste0(complete_usecase$country_code, "_", zone, kind,
+         complete_usecase$season_year, "_", out_suffix)
+}
+
 generate_prestaged_dssat_via_datasourcing <- function(
     complete_usecase, repo_root,
     datasourcing_repo_dir = "~/agwise-datasourcing/code/data_sourcing",
@@ -199,6 +283,15 @@ generate_prestaged_dssat_via_datasourcing <- function(
   if (!nzchar(Sys.getenv("AGWISE_DATA_BIN"))) {
     Sys.setenv(AGWISE_DATA_BIN = path.expand(datasourcing_bin))
   }
+  # datasourcing_repo_dir in the usecase: run another data_sourcing checkout
+  # (e.g. one with options not yet in the shared install) through the same env
+  if (!is.null(complete_usecase$datasourcing_repo_dir)) {
+    datasourcing_repo_dir <- complete_usecase$datasourcing_repo_dir
+    old_pythonpath <- Sys.getenv("PYTHONPATH", unset = NA)
+    Sys.setenv(PYTHONPATH = file.path(path.expand(datasourcing_repo_dir), "src"))
+    on.exit(if (is.na(old_pythonpath)) Sys.unsetenv("PYTHONPATH") else Sys.setenv(PYTHONPATH = old_pythonpath), add = TRUE)
+    message("Using data_sourcing from ", datasourcing_repo_dir)
+  }
   source(file.path(path.expand(datasourcing_repo_dir), "r", "agwise_data.R"))
 
   # forecast_init_from_usecase() lives in usecases/00_usecase_helpers.R,
@@ -206,18 +299,17 @@ generate_prestaged_dssat_via_datasourcing <- function(
   if (!exists("forecast_init_from_usecase", mode = "function")) {
     source(file.path(repo_root, "usecases", "00_usecase_helpers.R"))
   }
+  observed <- is_observed_weather(complete_usecase)
   # init/out_suffix let the lead-0 spin-up step generate the previous month's
   # forecast into its own folder (see import_prestaged_dssat_files.R)
-  if (is.null(init)) init <- forecast_init_from_usecase(complete_usecase)
+  if (is.null(init) && !observed) init <- forecast_init_from_usecase(complete_usecase)
   out_suffix <- out_suffix %||% complete_usecase$dssat_source_use_case_name %||%
     complete_usecase$use_case_name
   buffer_deg <- 0.5
 
   zone_out_dir <- function(zone) file.path(
     path.expand(datasourcing_products_dir),
-    paste0(
-      complete_usecase$country_code, "_", zone, "_forecast",
-      complete_usecase$season_year, "_", out_suffix))
+    prestaged_export_name(complete_usecase, zone, out_suffix))
 
   # --- Pass 1: which zones still need generating, and their (cheap,
   # offline - no network calls) point grids ---
@@ -274,7 +366,24 @@ generate_prestaged_dssat_via_datasourcing <- function(
     min(all_lon) - buffer_deg, min(all_lat) - buffer_deg,
     max(all_lon) + buffer_deg, max(all_lat) + buffer_deg)
 
+  # Observed weather (CHIRPS/AgERA5 by default) for one past season, same
+  # grid and EXTE layout as the forecast export
+  if (observed) {
+    win <- observed_weather_window(complete_usecase)
+    for (zone in pending_zones) {
+      message("Generating observed-weather DSSAT export for zone: ", zone,
+              " (", win[1], " to ", win[2], ")")
+      ad_to_dssat(
+        points = grids[[zone]], planting_date = win[1], harvest_date = win[2],
+        out_dir = zone_out_dir(zone), country = complete_usecase$country_code,
+        weather_source = complete_usecase$observed_weather_source)
+    }
+    return(invisible(NULL))
+  }
+
   # --- Pass 2: actually generate, same shared_bbox, own grid/out_dir ---
+  wet_threshold <- wet_threshold_arg(complete_usecase)
+  if (!is.null(wet_threshold)) message("Wet-day threshold before QDM: ", wet_threshold)
   for (zone in pending_zones) {
     message(
       "Generating DSSAT export via agwise-datasourcing for zone: ", zone,
@@ -284,7 +393,11 @@ generate_prestaged_dssat_via_datasourcing <- function(
       points = grids[[zone]], init_month = init$month,
       forecast_year = init$year, calib_years = calib_years,
       bbox = shared_bbox, country_name = complete_usecase$country_code,
-      out_dir = zone_out_dir(zone), ensemble = ensemble)
+      out_dir = zone_out_dir(zone),
+      ensemble = if (isTRUE(complete_usecase$ensemble_members)) "members" else ensemble,
+      obs_window = complete_usecase$bc_obs_window,
+      wet_threshold = wet_threshold,
+      wet_threshold_admin_level = complete_usecase$bc_wet_threshold_admin_level %||% 1)
   }
   invisible(NULL)
 }

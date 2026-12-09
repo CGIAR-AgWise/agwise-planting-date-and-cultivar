@@ -241,7 +241,7 @@ run_dssat_pipeline <- function(
   source(file.path(repo_root, "main/DSSAT/DSSAT_analyze_results.R"))
   source(file.path(repo_root, "main/DSSAT/helpers_DSSAT_analyze_results.R"))
   source(file.path(repo_root, "main/DSSAT/get_pdate_cultivar_recommendation.R"))
-  source(file.path(repo_root, "main/DSSAT/bc_daily_rain.R"))
+  source(file.path(repo_root, "main/dashboard/bc_daily_rain.R"))
   source(file.path(repo_root, "main/DSSAT/planting_dates_from_file.R"))
   source(file.path(repo_root, "main/DSSAT/run_members.R"))
   source(file.path(repo_root, "main/DSSAT/members_probabilistic.R"))

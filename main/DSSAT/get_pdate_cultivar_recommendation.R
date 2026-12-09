@@ -246,7 +246,7 @@ build_crop_dashboard <- function(crop, result_dir, base_filename, crop_mask_dir,
   }
 
   rmarkdown::render(
-    input = file.path(repo_root, "main/DSSAT/dashboard_template.Rmd"),
+    input = file.path(repo_root, "main/dashboard/dashboard_template.Rmd"),
     output_file = paste0(output_basename, ".html"),
     output_dir = result_dir,
     params = list(

@@ -25,7 +25,7 @@
 #          casing needed either way.
 #
 # Usage:
-#   Rscript main/DSSAT/merge_usecases.R \
+#   Rscript main/dashboard/merge_usecases.R \
 #     --country Nigeria \
 #     --usecases full_apr,full_jul,full_jun,full_mar \
 #     --merged-name full

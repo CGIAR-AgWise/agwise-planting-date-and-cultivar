@@ -57,7 +57,7 @@ resolve_first_existing <- function(candidates, what) {
   stop(
     "Could not find ", what, ". Looked in:\n  ", paste(candidates, collapse = "\n  "),
     "\nIf this is the repo copy, build the store first with:\n",
-    "  Rscript main/DSSAT/build_dashboard_store.R")
+    "  Rscript main/dashboard/build_dashboard_store.R")
 }
 
 STORE_DIR <- resolve_first_existing(
@@ -606,7 +606,7 @@ server <- function(input, output, session) {
   output$rain_note <- renderUI({
     if (!is.null(scope_rain())) return(NULL)
     div(class = "mask-note", sprintf(
-      "No daily rain stored for %s (%s) - rainfall maps are empty. Run add_rain_onset_to_results.R and rebuild the store.",
+      "No daily rain stored for %s (%s) - rainfall maps are empty. Re-run the use case and rebuild the store.",
       input$country, input$usecase))
   })
 

@@ -32,7 +32,7 @@
 #          about the laptop artifact).
 #
 # Usage:
-#   Rscript main/DSSAT/build_dashboard_store.R [--include-test] [--usecases <name1,name2,...>] [--skip-bundle]
+#   Rscript main/dashboard/build_dashboard_store.R [--include-test] [--usecases <name1,name2,...>] [--skip-bundle]
 #
 #   --include-test  Also ingest usecase directories with "test" in their name
 #                    (skipped by default - they're dev-only stub runs, not
@@ -164,8 +164,7 @@ message("Found ", length(all_files), " dashboard data file(s) to ingest.")
 standard_cols <- c(
   "XLAT", "LONG", "zone", "Cultivar", "TRNO", "PDAT", "HWAH", "CWAM", "WUE",
   "maturity_failed", "Date_Rank", "Combination_Rank", "in_crop_mask", "row_key")
-# For the rainfall maps; NA for data built before they were added (backfill
-# with add_rain_onset_to_results.R)
+# For the rainfall maps; NA for data built before they were added
 optional_date_cols <- c("MDAT", "HDAT", "onset_date")
 
 seen_keys <- character(0)
@@ -246,7 +245,7 @@ missing_rain <- setdiff(unique(combined$usecase), names(rain_sources))
 if (length(missing_rain) > 0) {
   message("No daily rain (rainfall maps disabled) for: ", paste(missing_rain, collapse = ", "))
 }
-message("Run the app with: shiny::runApp('main/DSSAT/dashboard_app')")
+message("Run the app with: shiny::runApp('main/dashboard/dashboard_app')")
 
 ### Repackage the laptop bundle from the store just built, so the bundle
 ### zip a colleague downloads is never left pointing at a stale store - runs

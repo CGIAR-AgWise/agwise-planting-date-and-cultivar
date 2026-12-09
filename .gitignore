@@ -23,7 +23,8 @@ nigeria_maize_season_assessment/
 *-Ex.R
 
 # Exploratory scripts
-main/DSSAT/package_dashboard_app_for_laptop.R
+main/dashboard/package_dashboard_app_for_laptop.R
+main/dev_tools/
 check_n_points_in_region.R
 
 # Output files from R CMD build

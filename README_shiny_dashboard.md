@@ -25,10 +25,10 @@ after downloading it to a laptop.
 ```r
 # 1. Build/rebuild the data store from whatever usecase results currently
 #    exist under data/usecases/ (run this again any time new results land):
-Rscript main/DSSAT/build_dashboard_store.R
+Rscript main/dashboard/build_dashboard_store.R
 
 # 2. Launch the app in a browser tab:
-Rscript -e 'shiny::runApp("main/DSSAT/dashboard_app")'
+Rscript -e 'shiny::runApp("main/dashboard/dashboard_app")'
 ```
 
 That's it - `app.R` finds the store and country boundaries on its own, no
@@ -39,13 +39,13 @@ someone a self-contained copy that needs no server access.
 
 ## What it contains
 
-- `main/DSSAT/merge_usecases.R` - optional, standalone pre-step. Merges
+- `main/dashboard/merge_usecases.R` - optional, standalone pre-step. Merges
   several already-run usecases for one country (e.g. Nigeria's maize, split
   across `useCase_Nigeria_full_apr/_jul/_jun/_mar` - one per region's
   planting month) into one new usecase directory, so the dashboard shows the
   country as a single coherent result instead of several partial ones. See
   "Merging split usecases" below.
-- `main/DSSAT/build_dashboard_store.R` - the script run in step 1 above.
+- `main/dashboard/build_dashboard_store.R` - the script run in step 1 above.
   Scans `data/usecases/` for every `*_dashboard_data.RDS` file already produced by
   the pipeline's `build_crop_dashboard()` (see
   `get_pdate_cultivar_recommendation.R`) and consolidates them into the
@@ -58,12 +58,12 @@ someone a self-contained copy that needs no server access.
   Every successful run also repackages the laptop bundle (next bullet) from
   the store just built, so the two never drift apart - pass `--skip-bundle`
   to build only the store.
-- `main/DSSAT/dashboard_app/app.R` - the Shiny app itself, launched in step
+- `main/dashboard/dashboard_app/app.R` - the Shiny app itself, launched in step
   2 above. Reads the data store plus this repo's cached country boundaries
   (`data/countries/<ISO3>/admin/gadm/`) to draw country outlines, and
   `maps`-package data for the world/lake background - all offline, no map
   tiles or other network calls at runtime.
-- `main/DSSAT/package_dashboard_app_for_laptop.R` - packaging script,
+- `main/dashboard/package_dashboard_app_for_laptop.R` - packaging script,
   called automatically by `build_dashboard_store.R` above (also runnable on
   its own, e.g. to re-zip without rebuilding the store). Bundles `app.R`,
   the data store, and only the country boundaries actually needed into
@@ -90,7 +90,7 @@ non-overlapping set of states with the planting month appropriate for that
 region), merge them into one usecase before building the dashboard store:
 
 ```r
-Rscript main/DSSAT/merge_usecases.R \
+Rscript main/dashboard/merge_usecases.R \
   --country Nigeria \
   --usecases full_apr,full_jul,full_jun,full_mar \
   --merged-name full
@@ -111,7 +111,7 @@ provenance) with `build_dashboard_store.R --usecases`, naming exactly the
 usecase directories (basenames under `data/usecases/`) you want included:
 
 ```r
-Rscript main/DSSAT/build_dashboard_store.R --usecases \
+Rscript main/dashboard/build_dashboard_store.R --usecases \
   useCase_Nigeria_full,useCase_Kenya_full,useCase_Malawi_full,useCase_Mozambique_full,useCase_Rwanda_rab,useCase_Rwanda_august_init,useCase_Zambia_full
 ```
 
@@ -124,7 +124,7 @@ Omit `--usecases` to ingest every usecase found under `data/usecases/`
 Step 1 above already wrote `data/usecases/results/dashboard_app_bundle.zip`
 - no separate packaging step needed. (To re-zip without rebuilding the
 store, e.g. after only editing `app.R`, run
-`Rscript main/DSSAT/package_dashboard_app_for_laptop.R` directly.)
+`Rscript main/dashboard/package_dashboard_app_for_laptop.R` directly.)
 
 Download and unzip `dashboard_app_bundle.zip`, then on the laptop:
 

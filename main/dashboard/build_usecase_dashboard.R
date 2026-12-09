@@ -16,7 +16,7 @@
 #          rerunning DSSAT.
 #
 # Example:
-#   Rscript main/DSSAT/build_usecase_dashboard.R \
+#   Rscript main/dashboard/build_usecase_dashboard.R \
 #     --usecase-dir data/usecases/useCase_Rwanda_sep_init \
 #     --country-name Rwanda
 ###############################################################################
@@ -69,7 +69,7 @@ suppressPackageStartupMessages(library(dplyr))
 crop_mask_dir <- file.path(repo_root, "Landing", "crop_masks")
 
 ### discover_crops() / find_base_filename() live in common_helpers.R (shared
-### with main/DSSAT/merge_usecases.R).
+### with main/dashboard/merge_usecases.R).
 crop_dirs <- discover_crops(usecase_dir)
 if (length(crop_dirs) == 0) {
   stop("No crops with result/DSSAT/AOI outputs found under: ", usecase_dir)

@@ -68,3 +68,6 @@ rsconnect/
 
 # Legacy weather pipeline, remote sensing and example scripts (moved out of production)
 legacy_code/
+
+# Development and experiment configs (kept local)
+usecases/configs_dev/

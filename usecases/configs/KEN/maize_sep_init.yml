@@ -1,9 +1,9 @@
 name: Kenya full maize (via agwise-datasourcing)
-country_code: KEN
+country_code: KEN                  # ISO3 code
 country_name: Kenya
-use_case_name: sep_init
+use_case_name: sep_init            # output folder name: useCase_<country>_<use_case_name>
 crop: Maize
-zones:
+zones:                             # admin-1 units to simulate
   - Baringo
   - Bomet
   - Bungoma
@@ -51,16 +51,16 @@ zones:
   - Vihiga
   - Wajir
   - West Pokot
-season_start_month: 10
+season_start_month: 10             # first month of the simulated season
 season_start_day: 1
 season_year: 2026
-season_length_months: 3
-lead_months: 1
-varietyids:
-  - 900111
-  - 900112
-  - 900113
-skip_weather_soil_creation: true
-generate_dssat_via_datasourcing: true
-resolution_km: 10
-build_dashboard: true
+season_length_months: 3            # unused by the agwise-data path (legacy only)
+lead_months: 1                     # forecast init = season start - lead_months
+varietyids:                        # cultivar IDs in Landing/DSSAT/MZCER048.CUL
+  - 900111                         # SHORT_ZB
+  - 900112                         # MEDIUM_ZB
+  - 900113                         # LONG_ZB
+skip_weather_soil_creation: true   # use the agwise-datasourcing path (required)
+generate_dssat_via_datasourcing: true   # create WTH/SOIL files via agwise-datasourcing if missing
+resolution_km: 10                  # site-grid spacing (default 5)
+build_dashboard: true              # build the results dashboard

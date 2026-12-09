@@ -1,9 +1,9 @@
 name: Nigeria full maize - March-planting group (via agwise-datasourcing)
-country_code: NGA
+country_code: NGA                  # ISO3 code
 country_name: Nigeria
-use_case_name: full_mar
+use_case_name: full_mar            # output folder name: useCase_<country>_<use_case_name>
 crop: Maize
-zones:
+zones:                             # admin-1 units to simulate
   - Abia
   - Akwa Ibom
   - Anambra
@@ -23,17 +23,17 @@ zones:
   - Osun
   - Oyo
   - Rivers
-season_start_month: 3
+season_start_month: 3              # first month of the simulated season
 season_start_day: 1
 season_year: 2026
-season_length_months: 4
-lead_months: 1
-varietyids:
-  - 234001
-  - 234002
-  - 234003
-skip_weather_soil_creation: true
-generate_dssat_via_datasourcing: true
-resolution_km: 10
-build_dashboard: true
-reuse_existing_filex: true
+season_length_months: 4            # unused by the agwise-data path (legacy only)
+lead_months: 1                     # forecast init = season start - lead_months
+varietyids:                        # cultivar IDs in Landing/DSSAT/MZCER048.CUL
+  - 234001                         # SHORT
+  - 234002                         # AVERAGE
+  - 234003                         # LONG
+skip_weather_soil_creation: true   # use the agwise-datasourcing path (required)
+generate_dssat_via_datasourcing: true   # create WTH/SOIL files via agwise-datasourcing if missing
+resolution_km: 10                  # site-grid spacing (default 5)
+build_dashboard: true              # build the results dashboard
+reuse_existing_filex: true         # keep existing FILEX files (resume); set false after a new forecast

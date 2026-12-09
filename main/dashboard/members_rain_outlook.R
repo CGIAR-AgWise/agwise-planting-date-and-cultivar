@@ -32,7 +32,7 @@ outlook_export_name <- function(usecase_dir, repo_root, products_dir, iso3, zone
   base <- tolower(sub("^useCase_[^_]+_", "", basename(usecase_dir)))
   exists_for <- function(name) dir.exists(file.path(products_dir, sprintf("%s_%s_forecast%d_%s", iso3, zone, year, name), "members"))
   if (exists_for(base)) return(base)
-  for (cfg in Sys.glob(file.path(repo_root, "usecases", "configs", iso3, "*.yml"))) {
+  for (cfg in Sys.glob(file.path(repo_root, "usecases", c("configs", "configs_dev"), iso3, "*.yml"))) {
     y <- yaml::read_yaml(cfg)
     if (identical(tolower(y$use_case_name %||% ""), base) && !is.null(y$dssat_source_use_case_name) &&
         exists_for(tolower(y$dssat_source_use_case_name))) return(tolower(y$dssat_source_use_case_name))

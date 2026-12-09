@@ -71,3 +71,27 @@ legacy_code/
 
 # Development and experiment configs (kept local)
 usecases/configs_dev/
+
+# Research code and data (kept local)
+main/ForecastValidation/
+main/DSSAT/build_historical_dataset.R
+usecases/run_historical_seasons.R
+seasonal_dryspell.py
+station_data/
+Malawi_points.txt
+
+# Working notes (kept local)
+AUTOMATION_PLAN.md
+AZURE_CONTAINERIZATION_PLAN.md
+DISCUSSION_*.md
+Malawi_maize_cultivars_yields_soil.md
+PROJECTS.md
+TODO.md
+cds_timing_investigation_findings.txt
+data_sourcing_bugs.txt
+future_work.txt
+outdated_scripts.txt
+workflow_improvement_suggestions.txt
+
+__pycache__/
+.ipynb_checkpoints/

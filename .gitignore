@@ -65,3 +65,6 @@ rsconnect/
 
 # Jupyter server files
 *.ipynb_checkpoints
+
+# Legacy weather pipeline, remote sensing and example scripts (moved out of production)
+legacy_code/

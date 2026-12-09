@@ -343,7 +343,8 @@ run_usecase <- function(usecase) {
       "main/Forecast pipeline (its output isn't used by the ",
       "datasourcing path).")
   } else {
-    run_forecast_usecase(usecase, cli = cli)
+    stop("skip_weather_soil_creation must be true: the legacy main/Forecast ",
+         "weather pipeline was moved out of this repo (legacy_code/).")
   }
   # format_dssat_zones(usecase, cli = cli)
   source(file.path(repo_root, "main/DSSAT/run_dssat_pipeline.R"))
@@ -368,7 +369,8 @@ run_usecase_config <- function(config_path) {
       "main/Forecast pipeline (its output isn't used by the ",
       "datasourcing path).")
   } else {
-    run_forecast_usecase(usecase, cli = cli, repo_root = repo_root)
+    stop("skip_weather_soil_creation must be true: the legacy main/Forecast ",
+         "weather pipeline was moved out of this repo (legacy_code/).")
   }
   source(file.path(repo_root, "main/DSSAT/run_dssat_pipeline.R"))
   message("Launching DSSAT module from run_usecase_config")

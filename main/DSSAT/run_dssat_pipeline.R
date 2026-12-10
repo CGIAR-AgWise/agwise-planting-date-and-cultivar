@@ -54,6 +54,20 @@ load_dssat_defaults <- function(usecase, repo_root) {
     # Initial soil water, 0 = wilting point, 1 = field capacity; 0 matches
     # the end of the dry season
     index_soilwat       = 0,
+    # Previous-crop residue at simulation start (FILEX ICRT, ICRES, ICREN,
+    # ICREP, ICRIP, ICRID): smallholder maize stover after dry-season grazing
+    # Plants m-2 at planting and emergence (FILEX PPOP = PPOE)
+    plant_population      = 5,
+    ic_root_kg_ha         = 250,
+    ic_residue_kg_ha      = 500,
+    ic_residue_n_pct      = 0.6,
+    ic_residue_p_pct      = 0.08,
+    ic_residue_incorp_pct = 0,
+    ic_residue_incorp_cm  = 0,
+    # Initial SNO3 / SNH4 (ppm) = fraction x layer total N (SLNI, ppm);
+    # layers without SLNI get 3 / 0.6 ppm
+    ic_no3_frac           = 0.0035,
+    ic_nh4_frac           = 0.0015,
     id                  = "TLID",
     planting_month_date = NULL,
     harvest_month_date  = NULL,

@@ -56,16 +56,23 @@ Usecase keys that override a value are given in `code` font.
 - Alternatives: first date + 0, 7, …, 35 days (`n_planting_dates_after_onset` = 5,
   weekly).
 
-## DSSAT experiment (template `Landing/DSSAT/Templates/PDVAR.MZX`)
+## DSSAT experiment (template `Landing/DSSAT/PDVAR.MZX`)
 
-- Planting: 5 plants m⁻² (PPOP = PPOE), row spacing 75 cm, depth 5 cm, dry seed.
+- Planting: 5 plants m⁻² (PPOP = PPOE, `plant_population`), row spacing 75 cm,
+  depth 5 cm, dry seed.
 - Simulation start (SDATE, ICDAT) = planting − 1 month, kept within the weather file.
 - Harvest: on a reported date (HARVS = R), HDATE = last planting + 8 months, capped
   at the last weather date. Runs not mature by then keep their harvested yield.
 - Initial soil water: SH2O = LL + (DUL − LL) · `index_soilwat` (default 0 = wilting
   point).
-- Initial mineral N: SNH4 = 0.6, SNO3 = 3 ppm in every layer.
-- Initial residue (Kenya template): ICRT = 150, ICRES = 1512, ICREN = 1.1, ICREP = 0.1.
+- Initial mineral N per layer from SoilGrids total N (SLNI, % × 10⁴ = ppm):
+  SNO3 = 0.0035 · SLNI, SNH4 = 0.0015 · SLNI (`ic_no3_frac`, `ic_nh4_frac`);
+  3 and 0.6 ppm where SLNI is missing.
+- Initial residue, smallholder maize stover after dry-season grazing: ICRT = 250
+  kg/ha roots, ICRES = 500 kg/ha surface residue, ICREN = 0.6 %, ICREP = 0.08 %,
+  not incorporated (ICRIP = 0, ICRID = 0) (`ic_root_kg_ha`, `ic_residue_kg_ha`,
+  `ic_residue_n_pct`, `ic_residue_p_pct`, `ic_residue_incorp_pct`,
+  `ic_residue_incorp_cm`).
 - Water balance on; N, P, K off unless `simulate_N`, `simulate_P` or a fertilizer
   mode is set (default: water-limited, zero-input yield).
 - No irrigation, tillage, residue management or disease; CO2 from DSSAT's

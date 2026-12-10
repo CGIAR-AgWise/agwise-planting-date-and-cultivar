@@ -530,7 +530,8 @@ ordinal <- function(x) {
 
 
 # Produce Initial Conditions df that is common for all DSSAT experiment design approaches
-get_filex_initial_conditions <- function(ex_profile, crop_code, plant_dates, file_x) {
+get_filex_initial_conditions <- function(ex_profile, crop_code, plant_dates, file_x,
+                                         index_soilwat, residue = NULL, mineral_n = NULL) {
   plant_dates <- sort(as.Date(plant_dates))
   n_pd <- length(plant_dates)
   
@@ -551,8 +552,14 @@ get_filex_initial_conditions <- function(ex_profile, crop_code, plant_dates, fil
   # TODO: So far, we have one IC for each PD
   n_ic <- n_pd
   
-  fixed_SNH4 <- 0.6
-  fixed_SNO3 <- 3
+  # Mineral N from each layer's total N (SLNI %, x 1e4 = ppm); 3 / 0.6 ppm
+  # where SLNI is missing or no fractions are given
+  slni_ppm <- as.numeric(ex_profile_sorted$SLNI[[1]]) * 1e4
+  ok <- !is.na(slni_ppm) & slni_ppm > 0
+  layer_SNO3 <- rep(3, n_layers)
+  layer_SNH4 <- rep(0.6, n_layers)
+  if (!is.null(mineral_n$no3_frac)) layer_SNO3[ok] <- mineral_n$no3_frac * slni_ppm[ok]
+  if (!is.null(mineral_n$nh4_frac)) layer_SNH4[ok] <- mineral_n$nh4_frac * slni_ppm[ok]
   
   ic_df <- file_x$`INITIAL CONDITIONS`
   
@@ -565,12 +572,16 @@ get_filex_initial_conditions <- function(ex_profile, crop_code, plant_dates, fil
   ic_df$ICBL <- rep(list(sort(slb)), nrow(ic_df))
   ic_df$C <- 1:n_ic
   ic_df$ICDAT <- as.POSIXct(plant_dates %m-% months(1))
-  ic_df$SNH4 <- rep(list(rep(fixed_SNH4, n_layers)), nrow(ic_df))
-  ic_df$SNO3 <- rep(list(rep(fixed_SNO3, n_layers)), nrow(ic_df))
+  ic_df$SNH4 <- rep(list(round(layer_SNH4, 2)), nrow(ic_df))
+  ic_df$SNO3 <- rep(list(round(layer_SNO3, 2)), nrow(ic_df))
   ic_df$SH2O <- mapply(function(sdul, slll, index) {
     slll + ((sdul - slll) * index)
   }, ex_profile_sorted$SDUL, ex_profile_sorted$SLLL, MoreArgs = list(index = index_soilwat),
   SIMPLIFY = FALSE)
+  # Residue values override the template's (NULL entries keep it)
+  for (nm in names(residue)) {
+    if (!is.null(residue[[nm]])) ic_df[[nm]] <- residue[[nm]]
+  }
   
   ic_df
 }
@@ -632,7 +643,7 @@ get_filex_cultivars <- function(file_x, crop_code, varietyid, path.to.temdata, g
 
 
 # Produce Planting Details df that is common for all DSSAT experiment design approaches
-get_filex_plantdetails <- function(file_x, plant_dates) {
+get_filex_plantdetails <- function(file_x, plant_dates, plant_population = NULL) {
   plant_dates <- sort(as.Date(plant_dates))
   n_pd <- length(plant_dates)
   
@@ -643,6 +654,7 @@ get_filex_plantdetails <- function(file_x, plant_dates) {
   pd_df$P <- 1:n_pd
   pd_df$PDATE <- as.POSIXct(plant_dates)
   pd_df$PLNAME <- paste(ordinal(1:n_pd), "plant date")
+  if (!is.null(plant_population)) pd_df$PPOP <- pd_df$PPOE <- plant_population
   
   pd_df
 }

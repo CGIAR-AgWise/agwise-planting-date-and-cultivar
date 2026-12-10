@@ -32,6 +32,9 @@
 #' @param fert_factorial_preset if TRUE, every treatment in template_df
 #' @param geneticfiles prefix of CUL/ECO/SPE files to copy (e.g., "MZCER048")
 #' @param index_soilwat initial soil water index (0 = WP, 1 = FC)
+#' @param residue list of ICRT, ICRES, ICREN, ICREP, ICRIP, ICRID; NULL keeps the template's
+#' @param plant_population plants m-2 (PPOP = PPOE); NULL keeps the template's
+#' @param mineral_n list of no3_frac, nh4_frac (fractions of SLNI); NULL gives 3 / 0.6 ppm
 #' @param wsta_prefix weather station prefix
 #' @param plant_dates OPTIONAL Date vector of planting dates (RS-driven). If provided, overrides weekly plantingWindow.
 #' @return invisibly, the path to the written FILEX
@@ -40,7 +43,9 @@ create_filex <- function(i, path.to.temdata, filex_temp, path.to.extdata, coords
                          varietyid, zone, level2 = NA, simple_fertilizer = FALSE,
                          fert_factorial_preset = FALSE, fert_grid_search = FALSE,
                          NPK_ranges = NULL, geneticfiles, dssat_model = NULL,
-                         index_soilwat = 1, simulate_P = FALSE, simulate_K = FALSE, simulate_N = FALSE,
+                         index_soilwat = 1, residue = NULL, mineral_n = NULL,
+                         plant_population = NULL,
+                         simulate_P = FALSE, simulate_K = FALSE, simulate_N = FALSE,
                          soil_source = "ISRIC", soil_p_raster = NULL,
                          wsta_prefix = "WHTE", template_df = NULL,
                          plant_dates = NULL) {
@@ -108,11 +113,13 @@ create_filex <- function(i, path.to.temdata, filex_temp, path.to.extdata, coords
   file_x$CULTIVARS <- cultivars_df
   
   # One IC for each planting date
-  ic_df <- get_filex_initial_conditions(ex_profile, crop_code, plant_dates, file_x)
+  ic_df <- get_filex_initial_conditions(ex_profile, crop_code, plant_dates, file_x,
+                                        index_soilwat = index_soilwat, residue = residue,
+                                        mineral_n = mineral_n)
   ic_df$ICDAT <- clamp_to_weather_start(ic_df$ICDAT, min_weather_date)
   file_x$`INITIAL CONDITIONS` <- ic_df
   
-  pd_df <- get_filex_plantdetails(file_x, plant_dates)
+  pd_df <- get_filex_plantdetails(file_x, plant_dates, plant_population)
   file_x$`PLANTING DETAILS` <- pd_df
   
   hd_df <- get_filex_harvestdetails(file_x, plant_dates, max_weather_date = max_weather_date)
@@ -212,6 +219,19 @@ dssat.expfile <- function(
   simulate_K <- isTRUE(complete_usecase$simulate_K)
   simulate_N <- isTRUE(complete_usecase$simulate_N)
   soil_p_raster <- complete_usecase$soil_p_raster
+  residue <- list(
+    ICRT  = complete_usecase$ic_root_kg_ha,
+    ICRES = complete_usecase$ic_residue_kg_ha,
+    ICREN = complete_usecase$ic_residue_n_pct,
+    ICREP = complete_usecase$ic_residue_p_pct,
+    ICRIP = complete_usecase$ic_residue_incorp_pct,
+    ICRID = complete_usecase$ic_residue_incorp_cm
+  )
+  plant_population <- complete_usecase$plant_population
+  mineral_n <- list(
+    no3_frac = complete_usecase$ic_no3_frac,
+    nh4_frac = complete_usecase$ic_nh4_frac
+  )
   
   message("Creating DSSAT exp file for variety: ", varietyid, ", zone: ", zone)
   
@@ -374,6 +394,9 @@ dssat.expfile <- function(
         geneticfiles = geneticfiles,
         dssat_model = dssat_model,
         index_soilwat = index_soilwat,
+        residue = residue,
+        mineral_n = mineral_n,
+        plant_population = plant_population,
         simulate_P = simulate_P,
         simulate_K = simulate_K,
         simulate_N = simulate_N,

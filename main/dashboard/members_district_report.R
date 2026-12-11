@@ -4,12 +4,13 @@
 # Purpose: PDF report of one members run, one page per district, from the
 #          members dashboard store (build_members_dashboard_store.R, district
 #          tables). No yields are shown, only rankings:
-#            page 1    maps of the recommended cultivar and planting date of
-#                      the yield-maximising and expected-shortfall strategies
-#            district  best options of both strategies, the rank of every
-#                      planting date x cultivar, and the season outlook (rains
-#                      start / stop, weekly rain, dry spells, first 4 weeks
-#                      after each planting date)
+#            page 1    run assumptions (from the usecase config) and maps of
+#                      the recommended cultivar and planting date of the
+#                      yield-maximising and expected-shortfall strategies
+#            district  ranking of every cultivar x planting date for both
+#                      strategies, the best cultivar per planting date, and
+#                      the season outlook (rains start / stop, weekly rain,
+#                      dry spells, first 4 weeks after each planting date)
 #
 # Usage:
 #   Rscript main/dashboard/members_district_report.R --usecase <usecase> --crop <crop> [options]
@@ -20,7 +21,8 @@
 #   --store     store folder (default data/usecases/results/members_dashboard_store)
 #   --spatial-aggregate-by  median or mean (default: the first one in the store)
 #   --crop-mask district values from the crop-mask points only
-#   --top       options listed per strategy (default 5)
+#   --config    usecase config yml (default: found under usecases/ by use_case_name)
+#   --top       options listed per strategy (default: all)
 #   --out       PDF file (default data/usecases/results/reports/<usecase>__<crop>_districts.pdf)
 ###############################################################################
 
@@ -43,7 +45,7 @@ usecase <- arg("--usecase"); crop <- arg("--crop")
 if (is.null(usecase) || is.null(crop)) stop("--usecase and --crop are required")
 store_dir <- arg("--store", file.path(repo_root, "data", "usecases", "results", "members_dashboard_store"))
 point_set <- if ("--crop-mask" %in% cli) "crop_mask" else "all"
-n_top <- as.integer(arg("--top", "5"))
+n_top <- as.integer(arg("--top", NA))
 out_pdf <- arg("--out", file.path(repo_root, "data", "usecases", "results", "reports",
                                   sprintf("%s__%s_districts.pdf", usecase, crop)))
 
@@ -85,14 +87,49 @@ pal <- leaflet::colorFactor("Dark2", domain = sort(unique(arrow::open_dataset(fi
 CULTIVAR_COLORS <- setNames(pal(cultivars), cultivars)
 OL_COLORS <- c(start = "#1baf7a", stop = "#eda100", rain = "#2a78d6", dry = "#eb6834")
 fmt_d <- function(d) sub("^0", "", format(as.Date(d), "%d %b"))
-scenario <- {
-  n <- meta$nitrogen %||% ""
-  if (grepl("fertilizer treatments", n)) "fertilizer treatments" else if (grepl("soil P", n)) "soil N and P"
-  else if (grepl("soil N", n)) "soil N" else "water-limited"
+
+# Usecase config: the run assumptions on page 1 come from it
+find_config <- function() {
+  if (!is.null(arg("--config"))) return(yaml::read_yaml(arg("--config")))
+  fs <- list.files(file.path(repo_root, "usecases"), "\\.ya?ml$", recursive = TRUE, full.names = TRUE)
+  fs <- fs[!grepl("ipynb_checkpoints|legacy", fs)]
+  for (f in fs[order(!grepl("/configs/", fs))]) {
+    y <- tryCatch(yaml::read_yaml(f), error = function(e) NULL)
+    if (is.list(y) && identical(paste0("useCase_", y$country_name, "_", y$use_case_name), usecase) &&
+        identical(tolower(y$crop %||% ""), tolower(crop))) return(y)
+  }
+  warning("No config found for ", usecase, " under usecases/; assumptions taken from the store metadata")
+  NULL
 }
-init <- format(as.Date(sprintf("%d-%02d-01", meta$forecast$season_year, meta$forecast$season_start_month)), "%B %Y")
-run_line <- sprintf("%s, %s. Forecast of %s (%d members), %s run (%s).", country, crop, init,
-                    meta$forecast$n_members, scenario, sub("^useCase_[^_]+_", "", usecase))
+cfg <- find_config()
+usecase_name <- cfg$use_case_name %||% sub("^useCase_[^_]+_", "", usecase)
+scenario <- if (!is.null(cfg)) {
+  fert <- isTRUE(cfg$fert_grid_search) || length(cfg$fert_N_rates)
+  lim <- c("Water", if (isTRUE(cfg$simulate_N) || fert) "nitrogen", if (isTRUE(cfg$simulate_P)) "phosphorus")
+  sprintf("%s limited scenario%s", sub(", ([a-z]+)$", " and \\1", paste(lim, collapse = ", ")),
+          if (fert) ", several fertilizer rates compared" else if (length(lim) > 1) ", no fertilizer" else "")
+} else meta$nitrogen %||% "Water limited scenario"
+init_month <- {
+  m <- (cfg$season_start_month %||% meta$forecast$season_start_month) - (cfg$lead_months %||% meta$forecast$lead_months %||% 0)
+  y <- cfg$season_year %||% meta$forecast$season_year
+  as.Date(sprintf("%d-%02d-01", y + (m - 1) %/% 12, (m - 1) %% 12 + 1))
+}
+n_dates <- meta$planting_dates$n_dates %||% max(tapply(opts$PDAT, opts$district, function(x) length(unique(x))))
+assumptions <- c(
+  scenario,
+  sprintf("Forecast of %s", format(init_month, "%B %Y")),
+  if (isFALSE(cfg$ensemble_members)) "Simulations from the average of the forecast members"
+  else sprintf("Simulations from %d forecast members", meta$forecast$n_members),
+  sprintf("Cultivars: %s", paste(cultivars, collapse = ", ")),
+  sprintf("%d planting dates per location, one week apart%s", n_dates,
+          if (!is.null(cfg$planting_dates_file)) ", from a start date set for each location" else ""),
+  switch(as.character(cfg$index_soilwat %||% meta$initial_soil_water_index %||% ""),
+         "0" = "Soil starts dry", "1" = "Soil starts at full water capacity", NULL),
+  sprintf("District result: the %s over the district's %s", how,
+          if (point_set == "crop_mask") "cropland locations" else "locations"),
+  sprintf("Yield-maximising strategy: %s", STRATEGY_NOTE[["yield_max"]]),
+  sprintf("Expected-shortfall strategy: %s", STRATEGY_NOTE[["expected_shortfall"]])
+)
 theme_set(theme_minimal(base_size = 8) + theme(plot.title = element_text(size = 9, face = "bold"),
                                                panel.grid.minor = element_blank()))
 
@@ -108,22 +145,20 @@ summary_map <- function(id, what) {
   g <- left_join(districts, b, by = "district")
   fill <- if (what == "cultivar") factor(g$Cultivar, cultivars) else factor(ifelse(is.na(g$PDAT), NA, fmt_d(g$PDAT)), date_levels)
   p <- ggplot(g) + geom_sf(aes(fill = fill), colour = "white", linewidth = 0.2, show.legend = TRUE) +
-    labs(title = sprintf("%s strategy\nRecommended %s", STRATEGIES[[id]], if (what == "cultivar") "cultivar" else "planting date"),
-         fill = NULL) +
+    labs(title = sprintf("%s strategy", STRATEGIES[[id]]), fill = NULL) +
     theme_void(base_size = 8) + theme(plot.title = element_text(size = 9, face = "bold"))
   if (what == "cultivar") p + scale_fill_manual(values = CULTIVAR_COLORS, drop = FALSE, na.value = "grey85", labels = no_pts)
   else p + scale_fill_viridis_d(option = "plasma", direction = -1, end = 0.9, drop = FALSE, na.value = "grey85",
                                 labels = no_pts)
 }
-summary_text <- paste(
-  run_line,
-  sprintf("District values: for each forecast, the %s over the district's %s; options are then ranked over the forecasts.",
-          how, if (point_set == "crop_mask") "crop-mask points" else "points"),
-  sprintf("Yield-maximising: %s. Expected-shortfall: %s.", STRATEGY_NOTE[["yield_max"]], STRATEGY_NOTE[["expected_shortfall"]]),
-  sep = "\n")
-page1 <- (summary_map("yield_max", "cultivar") + summary_map("yield_max", "date")) /
-  (summary_map("expected_shortfall", "cultivar") + summary_map("expected_shortfall", "date")) +
+summary_text <- paste(c("Assumptions", paste("\u2022", assumptions), "", paste("usecasename:", usecase_name)),
+                      collapse = "\n")
+# One row per recommendation, both strategies side by side with a shared legend
+map_row <- function(what) wrap_elements(full = (summary_map("yield_max", what) | summary_map("expected_shortfall", what)) +
   plot_layout(guides = "collect") +
+  plot_annotation(title = if (what == "cultivar") "Recommended cultivar" else "Recommended planting date",
+                  theme = theme(plot.title = element_text(size = 11, face = "bold"))))
+page1 <- map_row("cultivar") / map_row("date") +
   plot_annotation(title = sprintf("Planting date and cultivar advice by district: %s %s", country, tolower(crop)),
                   subtitle = summary_text,
                   theme = theme(plot.title = element_text(size = 13, face = "bold"),
@@ -151,31 +186,31 @@ district_page <- function(dn) {
   p <- planting[planting$district == dn, ] %>% mutate(PDAT = as.Date(PDAT)) %>% arrange(PDAT)
   pd <- sort(unique(o$PDAT))
 
-  # Best options of both strategies
-  top <- lapply(names(STRATEGIES), function(id) {
-    x <- o[order(o[[paste0("rank_", id)]]), ][seq_len(min(n_top, nrow(o))), ]
+  # Ranking of every option, then the best cultivar for each planting date
+  n_rank <- min(n_top, nrow(o), na.rm = TRUE)
+  ranked <- lapply(names(STRATEGIES), function(id) {
+    x <- o[order(o[[paste0("rank_", id)]]), ][seq_len(n_rank), ]
     sprintf("%s, %s", x$Cultivar, fmt_d(x$PDAT))
   })
-  tab <- data.frame(Rank = seq_len(min(n_top, nrow(o))), top[[1]], top[[2]], check.names = FALSE)
-  names(tab)[2:3] <- STRATEGIES
-  tab_grob <- gridExtra::tableGrob(tab, rows = NULL, theme = gridExtra::ttheme_minimal(
-    base_size = 8, core = list(fg_params = list(hjust = 0, x = 0.05)), colhead = list(fg_params = list(hjust = 0, x = 0.05))))
-  best_block <- wrap_elements(full = tab_grob) +
-    labs(title = "Best options", subtitle = "Cultivar and planting date, best first") +
-    theme(plot.subtitle = element_text(size = 7, colour = "grey30"))
-
-  # Rank of every planting date x cultivar
-  grid <- o %>%
-    tidyr::pivot_longer(c(rank_yield_max, rank_expected_shortfall), names_to = "strategy", values_to = "rank") %>%
-    mutate(strategy = factor(STRATEGIES[sub("^rank_", "", strategy)], STRATEGIES),
-           Cultivar = factor(Cultivar, cultivars), date = factor(fmt_d(PDAT), rev(fmt_d(pd))))
-  rank_plot <- ggplot(grid, aes(Cultivar, date)) +
-    geom_tile(aes(fill = rank), colour = "white") +
-    geom_text(aes(label = rank, fontface = ifelse(rank == 1, "bold", "plain")), size = 2.8) +
-    facet_wrap(~strategy) +
-    scale_fill_gradient(low = "#4c9be8", high = "#f2f2f2", guide = "none") +
-    labs(title = "Rank of each planting date and cultivar", subtitle = "1 = best", x = NULL, y = "Planting date") +
-    theme(panel.grid = element_blank(), plot.subtitle = element_text(size = 7, colour = "grey30"))
+  tab_rank <- data.frame(Rank = seq_len(n_rank), ranked[[1]], ranked[[2]], check.names = FALSE)
+  names(tab_rank)[2:3] <- STRATEGIES
+  by_date <- lapply(names(STRATEGIES), function(id) {
+    r <- paste0("rank_", id)
+    vapply(pd, function(d) { x <- o[o$PDAT == d, ]; x$Cultivar[which.min(x[[r]])] }, "")
+  })
+  tab_date <- data.frame(`Planting date` = fmt_d(pd), by_date[[1]], by_date[[2]], check.names = FALSE)
+  names(tab_date)[2:3] <- STRATEGIES
+  table_block <- function(tab, title, subtitle) {
+    g <- gridExtra::tableGrob(tab, rows = NULL, theme = gridExtra::ttheme_minimal(
+      base_size = 8, padding = unit(c(4, 2.2), "mm"),
+      core = list(fg_params = list(hjust = 0, x = 0.05), bg_params = list(fill = c("grey95", "white"))),
+      colhead = list(fg_params = list(hjust = 0, x = 0.05))))
+    g$vp <- grid::viewport(y = 1, height = sum(g$heights), just = "top")
+    wrap_elements(panel = g) + labs(title = title, subtitle = subtitle) +
+      theme(plot.subtitle = element_text(size = 7, colour = "grey30"))
+  }
+  rank_block <- table_block(tab_rank, "Ranking of cultivar and planting date", "1 = best")
+  date_block <- table_block(tab_date, "Best cultivar for each planting date", "If planting on that date")
 
   lims <- week_range(w, s, pd)
   marks <- season_marks(s, pd)
@@ -205,13 +240,13 @@ district_page <- function(dn) {
   p4 <- wrap_elements(full = p4 & theme(plot.title = element_text(size = 9, face = "bold"),
                                         plot.subtitle = element_text(size = 7.5)))
 
-  where <- sprintf("%s, %d points%s", s$zone[1] %||% o$zone[1], o$n_points[1],
-                   if (point_set == "crop_mask") " in the crop mask" else "")
+  where <- sprintf("%s, %d locations%s", s$zone[1] %||% o$zone[1], o$n_points[1],
+                   if (point_set == "crop_mask") " on cropland" else "")
   onset <- if (nrow(s) && !is.na(s$govt_onset_start)) sprintf(" Grey band: government onset outlook (%s to %s).",
                                                                fmt_d(s$govt_onset_start), fmt_d(s$govt_onset_end)) else ""
-  (best_block | rank_plot) / (p_ss | p_rain) / (p_dry | p4) +
-    plot_layout(heights = c(1, 1, 1)) +
-    plot_annotation(title = sprintf("%s district", dn), subtitle = paste0(where, ". ", run_line),
+  (rank_block | date_block) / (p_ss | p_rain) / (p_dry | p4) +
+    plot_layout(heights = c(0.75, 1, 1)) +
+    plot_annotation(title = sprintf("%s district", dn), subtitle = paste0(where, ". usecasename: ", usecase_name),
                     caption = paste0("Dashed lines: the planting dates simulated.", onset,
                                      " Chances are the share of forecast members."),
                     theme = theme(plot.title = element_text(size = 14, face = "bold"),
@@ -219,7 +254,7 @@ district_page <- function(dn) {
 }
 
 dir.create(dirname(out_pdf), recursive = TRUE, showWarnings = FALSE)
-grDevices::pdf(out_pdf, width = 8.27, height = 11.69)
+grDevices::cairo_pdf(out_pdf, width = 8.27, height = 11.69, onefile = TRUE)  # cairo for the bullet glyphs
 print(page1)
 for (dn in sort(unique(opts$district))) {
   message("  ", dn)

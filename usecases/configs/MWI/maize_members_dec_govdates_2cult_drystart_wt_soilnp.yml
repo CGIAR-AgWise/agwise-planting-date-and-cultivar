@@ -1,0 +1,33 @@
+name: Malawi maize 2026/27 (government onset dates, Dec 2026 forecast lead 0, season-calibrated QDM, all 51 members, Short and Medium only, soil water starts at wilting point, per-zone wet-day threshold before QDM, soil N and P balances on with no fertilizer)
+country_code: MWI                  # ISO3 code
+country_name: Malawi
+use_case_name: members_dec_govdates_2cult_drystart_wt_soilnp   # output folder name: useCase_<country>_<use_case_name>
+crop: Maize
+zones:                             # admin-1 units to simulate
+  - Central Region
+  - Southern Region
+  - Northern Region
+season_start_month: 12             # first month of the simulated season
+season_start_day: 1
+season_year: 2026
+season_length_months: 3            # unused by the agwise-data path (legacy only)
+lead_months: 0                     # forecast init = season start - lead_months (0 = Dec forecast)
+varietyids:                        # cultivar IDs in Landing/DSSAT/MZCER048.CUL
+  - 900111                         # SHORT_ZB
+  - 900112                         # MEDIUM_ZB
+skip_weather_soil_creation: true   # use the agwise-datasourcing path (required)
+generate_dssat_via_datasourcing: true   # create WTH/SOIL files via agwise-datasourcing if missing
+resolution_km: 10                  # site-grid spacing
+build_dashboard: false             # members runs use the members dashboard instead
+planting_dates_file: usecases/inputs/MWI/MWI_onset_2026_27_points.csv   # first planting date per point (government onset outlook)
+planting_dates_column: poster_window_start   # column with that date
+bc_obs_window: season              # QDM calibrated on season months only, not full calendar years
+datasourcing_repo_dir: ~/Alvaro_repos/data_sourcing   # data_sourcing checkout with season QDM and wet threshold; drop once released
+ensemble_members: true             # run DSSAT on each of the 51 SEAS5 members
+index_soilwat: 0                   # initial soil water: 0 = wilting point, 1 = field capacity
+bc_wet_threshold:                  # per-zone wet-day threshold (mm) applied before QDM
+  - Central Region=0
+  - Northern Region=2.5
+  - Southern Region=2
+simulate_N: true                   # soil N balance on, no fertilizer
+simulate_P: true                   # soil P balance on (ISRIC Mehlich-3 converted to Olsen)

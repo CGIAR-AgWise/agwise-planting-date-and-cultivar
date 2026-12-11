@@ -63,13 +63,6 @@ OL_DEF <- {
   f <- file.path(STORE_DIR, "metadata", "outlook_definitions.json")
   if (file.exists(f)) jsonlite::fromJSON(f) else NULL
 }
-STORE_INFO <- {
-  f <- file.path(STORE_DIR, "metadata", "store_info.json")
-  if (file.exists(f)) jsonlite::fromJSON(f) else NULL
-}
-CUTOFF_NOTE <- if (!is.null(STORE_INFO$planting_date_cutoff))
-  sprintf("Planting dates before %s are not shown (they had passed when the dashboard was built on %s).",
-          format(as.Date(STORE_INFO$planting_date_cutoff), "%d %b %Y"), format(as.Date(STORE_INFO$built), "%d %b %Y"))
 OL_COLORS <- c(start = "#1baf7a", stop = "#eda100", rain = "#2a78d6", dry = "#eb6834")
 
 combos <- arrow::open_dataset(file.path(STORE_DIR, "recommendations")) %>%
@@ -251,9 +244,7 @@ ui <- fluidPage(
            "how the advice changes with the scenario. Every panel is labelled with its side, run and strategy; ",
            "yield colours use one scale for both sides."),
     tags$p(tags$b("Limits. "), "Members give realistic weather sequences but little information on exactly when ",
-           "dry spells will fall (a modest signal in El Nino years), and long dry spells are under-represented, so ",
-           "bad-season risk is, if anything, understated. Yields are simulations for comparing options, not field ",
-           "predictions; the cultivars were not calibrated under nutrient stress.")),
+           "dry spells will fall, and long dry spells are under-represented, so bad-season risk is understated.")),
   sidebarLayout(
     sidebarPanel(width = 3,
       selectInput("country", "Country", choices = sort(unique(combos$country))),
@@ -262,7 +253,7 @@ ui <- fluidPage(
       side_controls("R"),
       hr(),
       checkboxGroupInput("zone", "Region", choices = NULL),
-      checkboxInput("mask_only", "Crop mask only", value = TRUE),
+      checkboxInput("mask_only", "Crop mask only", value = FALSE),
       radioButtons("date_mode", "Planting date",
                    choices = c("Best over all dates" = "all", "Calendar week" = "calendar",
                                "Weeks after first date" = "week"), selected = "all"),
@@ -322,22 +313,22 @@ ui <- fluidPage(
                actionButton("clear_point", "Show all locations again", class = "btn-sm")),
         column(7, h4(textOutput("ol_where")), uiOutput("ol_summary"))),
       h4("When do the rains start and stop?"),
-      div(class = "filter-note", "Out of 100 forecasts, how many have the rains starting (green) or stopping ",
-          "(yellow) in each week. Dashed lines: the planting dates used for this location."),
+      div(class = "filter-note", "Chance (% of forecasts) that the rains start (green) or stop (yellow) in each ",
+          "week. Grey band: the government onset outlook. With a location selected, dashed lines mark its ",
+          "planting dates."),
       plotlyOutput("ol_startstop", height = 300),
       h4("Rain week by week"),
-      div(class = "filter-note", "Bars: the expected rain in each week. Thin lines: the range most forecasts fall in ",
-          "(8 out of 10)."),
+      div(class = "filter-note", "Bars: the expected rain in each week. Thin lines: the range holding the middle ",
+          "80% of the forecasts."),
       plotlyOutput("ol_rain", height = 300),
       h4("Chance of a dry spell"),
-      div(class = "filter-note", "Out of 100 forecasts, how many have 7 or more days in a row without rain in each ",
-          "week, after the rains have started."),
+      div(class = "filter-note", "Chance (% of forecasts) of 7 or more days in a row without rain in each week, ",
+          "after the rains have started."),
       plotlyOutput("ol_dry", height = 280),
       h4("The first 4 weeks after each planting date"),
       uiOutput("ol_plant_note"),
       fluidRow(column(6, plotlyOutput("ol_plant_rain", height = 300)),
-               column(6, plotlyOutput("ol_plant_dry", height = 300))),
-      uiOutput("ol_definitions"))))))
+               column(6, plotlyOutput("ol_plant_dry", height = 300))))))))
 
 server <- function(input, output, session) {
 
@@ -491,7 +482,7 @@ server <- function(input, output, session) {
     pct <- function(x) if (length(x)) 100 * mean(x) else 0
     paste(sprintf("%s, %s, %s: %s locations on both sides. The two sides pick the same option at %s (%.0f%%) and the same cultivar at %s (%.0f%%).",
                   input$crop, input$country, when, kg(nrow(r)), kg(sum(r$same_choice)), pct(r$same_choice),
-                  kg(sum(r$same_cultivar)), pct(r$same_cultivar)), CUTOFF_NOTE %||% "")
+                  kg(sum(r$same_cultivar)), pct(r$same_cultivar)))
   })
 
   bounds <- reactive({
@@ -775,12 +766,11 @@ server <- function(input, output, session) {
     div(class = "about-note",
         tags$p("The rain forecast behind the ", side_tag("L"), "left-side run (", short_usecase(run_of("L")), "), ",
                "in plain terms. It comes from the ", meta$L()$forecast$n_members, " forecasts of the season ",
-               "(ensemble members): \"out of 100 forecasts\" means how many of them show it. The rain is the ",
+               "(ensemble members); percentages are the share of those forecasts that show it. The rain is the ",
                "same for every run that uses the same forecast; it does not depend on the nutrient scenario or ",
                "the farmer strategy."),
         tags$p("Without a selected location, the page shows typical values over all locations in view; click ",
-               "a location to see its own outlook and the planting dates used for it."),
-        if (!is.null(CUTOFF_NOTE)) tags$p(CUTOFF_NOTE))
+               "a location to see its own outlook and the planting dates used for it."))
   })
   output$ol_where <- renderText({
     if (is.null(ol_sel())) {
@@ -798,21 +788,25 @@ server <- function(input, output, session) {
       dplyr::arrange(week)
     items <- list(
       tags$li(tags$b("Rains start: "),
-              sprintf("most likely around %s; in half of the forecasts between %s and %s.",
+              sprintf("most likely around %s; 50%% chance between %s and %s.",
                       fmt_d(med_date(s$start_p50)), fmt_d(med_date(s$start_p25)), fmt_d(med_date(s$start_p75))),
-              if (no_start >= 0.1) sprintf(" In %d out of 10 forecasts they have not started by %s.",
-                                           round(10 * no_start), fmt_d(search_end))),
+              if (no_start >= 0.1) sprintf(" %d%% chance they have not started by %s.",
+                                           round(100 * no_start), fmt_d(search_end))),
+      if (any(!is.na(s$govt_onset_start)))
+        tags$li(tags$b("Government onset outlook: "),
+                sprintf("%s to %s.", fmt_d(med_date(s$govt_onset_start)), fmt_d(med_date(s$govt_onset_end)))),
       tags$li(tags$b(sprintf("Rain from %s to %s: ", fmt_d(w$week_start[1]), fmt_d(s$total_to[1]))),
-              sprintf("about %s mm; in most forecasts between %s and %s mm.",
+              sprintf("about %s mm; 80%% chance between %s and %s mm.",
                       kg(stats::median(s$total_p50)), kg(stats::median(s$total_p10)), kg(stats::median(s$total_p90)))),
       tags$li(tags$b("Rains stop: "),
-              if (no_stop >= 0.5) sprintf("in most forecasts the rains are still going on %s.", fmt_d(s$last_day[1]))
-              else sprintf("most likely around %s; in half of the forecasts between %s and %s.",
+              if (no_stop >= 0.5) sprintf("%d%% chance the rains are still going on %s.", round(100 * no_stop),
+                                          fmt_d(s$last_day[1]))
+              else sprintf("most likely around %s; 50%% chance between %s and %s.",
                            fmt_d(med_date(s$end_p50)), fmt_d(med_date(s$end_p25)), fmt_d(med_date(s$end_p75)))),
       tags$li(tags$b("Dry spells: "),
-              if (nrow(top) == 0) "7 or more days without rain is unlikely in any week (fewer than 2 in 10 forecasts)."
-              else sprintf("most likely in the week%s of %s (up to %d in 10 forecasts).", if (nrow(top) > 1) "s" else "",
-                           paste(fmt_d(top$week_start), collapse = ", "), round(10 * max(top$p_dry)))))
+              if (nrow(top) == 0) "7 or more days without rain is unlikely in any week (below 20% chance)."
+              else sprintf("most likely in the week%s of %s (up to %d%% chance).", if (nrow(top) > 1) "s" else "",
+                           paste(fmt_d(top$week_start), collapse = ", "), round(100 * max(top$p_dry)))))
     if (!is.null(ol_pdates()) && nrow(ol_pdates()))
       items <- c(items, list(tags$li(tags$b("Planting dates used: "),
                                      paste(fmt_d(ol_pdates()$PDAT), collapse = ", "), ".")))
@@ -847,19 +841,40 @@ server <- function(input, output, session) {
                               weight = 2, fill = FALSE, group = "selected")
   })
 
-  # Planting dates of the selected location as dashed lines, numbered 1, 2, ...
+  # Government onset outlook as a grey band and, for a selected location, its
+  # planting dates as dashed lines numbered 1, 2, ...
   plant_marks <- function() {
+    shapes <- list(); ann <- list()
+    s <- ol_site_view()
+    if (any(!is.na(s$govt_onset_start))) {
+      g0 <- med_date(s$govt_onset_start); g1 <- med_date(s$govt_onset_end) + 1
+      shapes <- list(list(type = "rect", x0 = g0, x1 = g1, yref = "paper", y0 = 0, y1 = 1, layer = "below",
+                          fillcolor = "rgba(120,120,120,0.18)", line = list(width = 0)))
+      ann <- list(list(x = g0 + as.numeric(g1 - g0) / 2, y = -0.12, yref = "paper", text = "Govt onset",
+                       showarrow = FALSE, font = list(size = 9, color = "#555555")))
+    }
     p <- ol_pdates()
-    if (is.null(p) || !nrow(p)) return(list(shapes = list(), annotations = list()))
-    list(shapes = lapply(seq_len(nrow(p)), function(i)
-           list(type = "line", x0 = p$PDAT[i], x1 = p$PDAT[i], yref = "paper", y0 = 0, y1 = 1,
-                line = list(dash = "dash", color = "#555555", width = 1))),
-         annotations = lapply(seq_len(nrow(p)), function(i)
-           list(x = p$PDAT[i], y = 1.04, yref = "paper", text = paste("Plant", i), showarrow = FALSE,
-                font = list(size = 9, color = "#555555"))))
+    if (!is.null(p) && nrow(p)) {
+      shapes <- c(shapes, lapply(seq_len(nrow(p)), function(i)
+        list(type = "line", x0 = p$PDAT[i], x1 = p$PDAT[i], yref = "paper", y0 = 0, y1 = 1,
+             line = list(dash = "dash", color = "#555555", width = 1))))
+      ann <- c(ann, lapply(seq_len(nrow(p)), function(i)
+        list(x = p$PDAT[i], y = 1.04, yref = "paper", text = paste("Plant", i), showarrow = FALSE,
+             font = list(size = 9, color = "#555555"))))
+    }
+    list(shapes = shapes, annotations = ann)
   }
-  week_axis <- function(w) list(title = "", type = "date", tickformat = "%d %b",
-                                range = c(as.Date(min(w$week_start)) - 2, as.Date(max(w$week_start)) + 9))
+  # From the first week to a week after the rains usually stop (or the last
+  # planting date + 5 weeks), with a tick every 2 weeks
+  week_axis <- function(w) {
+    s <- ol_site_view(); p <- ol_pdates()
+    stop_by <- suppressWarnings(as.Date(stats::quantile(as.numeric(as.Date(s$end_p75)), 0.9, na.rm = TRUE),
+                                        origin = "1970-01-01"))
+    last <- max(c(stop_by, if (!is.null(p) && nrow(p)) max(p$PDAT) + 35), na.rm = TRUE) + 7
+    last <- min(last, as.Date(max(w$week_start)) + 9)
+    list(title = "", type = "date", tickformat = "%d %b", dtick = 14 * DAY_MS,
+         tick0 = as.Date(min(w$week_start)), range = c(as.Date(min(w$week_start)) - 2, last))
+  }
   DAY_MS <- 86400000
 
   output$ol_startstop <- renderPlotly({
@@ -867,34 +882,36 @@ server <- function(input, output, session) {
     plotly::plot_ly() %>%
       plotly::add_bars(data = w, x = ~as.Date(week_start) + 1.5, y = ~100 * p_start, width = 3 * DAY_MS,
                        name = "Rains start", marker = list(color = OL_COLORS[["start"]]),
-                       text = sprintf("Week of %s: rains start in %d of 100 forecasts", fmt_d(w$week_start),
+                       text = sprintf("Week of %s: %d%% chance the rains start", fmt_d(w$week_start),
                                       round(100 * w$p_start)), hoverinfo = "text", textposition = "none") %>%
       plotly::add_bars(data = w, x = ~as.Date(week_start) + 4.5, y = ~100 * p_end, width = 3 * DAY_MS,
                        name = "Rains stop", marker = list(color = OL_COLORS[["stop"]]),
-                       text = sprintf("Week of %s: rains stop in %d of 100 forecasts", fmt_d(w$week_start),
+                       text = sprintf("Week of %s: %d%% chance the rains stop", fmt_d(w$week_start),
                                       round(100 * w$p_end)), hoverinfo = "text", textposition = "none") %>%
-      plotly::layout(barmode = "overlay", xaxis = week_axis(w), yaxis = list(title = "Out of 100 forecasts"),
+      plotly::layout(barmode = "overlay", xaxis = week_axis(w), yaxis = list(title = "Chance (%)"),
                      legend = list(orientation = "h", y = 1.15), shapes = pm$shapes, annotations = pm$annotations)
   })
   output$ol_rain <- renderPlotly({
     w <- ol_week_view(); req(nrow(w) > 0); pm <- plant_marks()
-    plotly::plot_ly(w, x = ~mid, y = ~rain_p50, type = "bar", width = 6 * DAY_MS,
-                    marker = list(color = OL_COLORS[["rain"]]),
-                    error_y = list(type = "data", symmetric = FALSE, array = w$rain_p90 - w$rain_p50,
-                                   arrayminus = w$rain_p50 - w$rain_p10, color = "#8a8984", thickness = 1, width = 0),
-                    text = sprintf("Week of %s: about %s mm (most forecasts %s to %s mm)", fmt_d(w$week_start),
-                                   kg(w$rain_p50), kg(w$rain_p10), kg(w$rain_p90)),
-                    hoverinfo = "text", textposition = "none") %>%
-      plotly::layout(xaxis = week_axis(w), yaxis = list(title = "Rain in the week (mm)"),
+    plotly::plot_ly() %>%
+      plotly::add_bars(data = w, x = ~mid, y = ~rain_p50, width = 6 * DAY_MS, name = "Rain",
+                       marker = list(color = OL_COLORS[["rain"]]),
+                       error_y = list(type = "data", symmetric = FALSE, array = w$rain_p90 - w$rain_p50,
+                                      arrayminus = w$rain_p50 - w$rain_p10, color = "#8a8984", thickness = 1, width = 0),
+                       text = sprintf("Week of %s: about %s mm (80%% chance between %s and %s mm)", fmt_d(w$week_start),
+                                      kg(w$rain_p50), kg(w$rain_p10), kg(w$rain_p90)),
+                       hoverinfo = "text", textposition = "none") %>%
+      plotly::layout(xaxis = week_axis(w), yaxis = list(title = "Rain in the week (mm)"), showlegend = FALSE,
                      shapes = pm$shapes, annotations = pm$annotations)
   })
   output$ol_dry <- renderPlotly({
     w <- ol_week_view(); req(nrow(w) > 0); pm <- plant_marks()
-    plotly::plot_ly(w, x = ~mid, y = ~100 * p_dry, type = "bar", width = 6 * DAY_MS,
-                    marker = list(color = OL_COLORS[["dry"]]),
-                    text = sprintf("Week of %s: a dry spell in %d of 100 forecasts", fmt_d(w$week_start),
-                                   round(100 * w$p_dry)), hoverinfo = "text", textposition = "none") %>%
-      plotly::layout(xaxis = week_axis(w), yaxis = list(title = "Out of 100 forecasts", range = c(0, 100)),
+    plotly::plot_ly() %>%
+      plotly::add_bars(data = w, x = ~mid, y = ~100 * p_dry, width = 6 * DAY_MS, name = "Dry spell",
+                       marker = list(color = OL_COLORS[["dry"]]),
+                       text = sprintf("Week of %s: %d%% chance of a dry spell", fmt_d(w$week_start),
+                                      round(100 * w$p_dry)), hoverinfo = "text", textposition = "none") %>%
+      plotly::layout(xaxis = week_axis(w), yaxis = list(title = "Chance (%)", range = c(0, 100)), showlegend = FALSE,
                      shapes = pm$shapes, annotations = pm$annotations)
   })
 
@@ -902,7 +919,7 @@ server <- function(input, output, session) {
     if (is.null(ol_pdates())) return(div(class = "filter-note", "Click a location to see its planting dates."))
     div(class = "filter-note", sprintf("For each planting date used at this location: the rain in the %d days after ",
                                        OL_DEF$after_planting_days %||% 30),
-        "planting, and how many of 100 forecasts have 7 or more days in a row without rain at any point in those ",
+        "planting, and the chance (% of forecasts) of 7 or more days in a row without rain at any point in those ",
         "4 weeks (so it is higher than the chance in any single week above).")
   })
   plant_x <- function(p) factor(fmt_d(p$PDAT), fmt_d(p$PDAT))
@@ -911,7 +928,7 @@ server <- function(input, output, session) {
     plotly::plot_ly(p, x = ~plant_x(p), y = ~rain30_p50, type = "bar", marker = list(color = OL_COLORS[["rain"]]),
                     error_y = list(type = "data", symmetric = FALSE, array = p$rain30_p90 - p$rain30_p50,
                                    arrayminus = p$rain30_p50 - p$rain30_p10, color = "#8a8984", thickness = 1, width = 0),
-                    text = sprintf("Planted %s: about %s mm in the first 4 weeks (most forecasts %s to %s mm)",
+                    text = sprintf("Planted %s: about %s mm in the first 4 weeks (80%% chance between %s and %s mm)",
                                    fmt_d(p$PDAT), kg(p$rain30_p50), kg(p$rain30_p10), kg(p$rain30_p90)),
                     hoverinfo = "text", textposition = "none") %>%
       plotly::layout(title = list(text = "Rain in the first 4 weeks", font = list(size = 13)),
@@ -920,22 +937,10 @@ server <- function(input, output, session) {
   output$ol_plant_dry <- renderPlotly({
     p <- ol_pdates(); req(!is.null(p), nrow(p) > 0)
     plotly::plot_ly(p, x = ~plant_x(p), y = ~100 * p_dry30, type = "bar", marker = list(color = OL_COLORS[["dry"]]),
-                    text = sprintf("Planted %s: a dry spell in the first 4 weeks in %d of 100 forecasts",
+                    text = sprintf("Planted %s: %d%% chance of a dry spell in the first 4 weeks",
                                    fmt_d(p$PDAT), round(100 * p$p_dry30)), hoverinfo = "text", textposition = "none") %>%
       plotly::layout(title = list(text = "Chance of a dry spell in the first 4 weeks", font = list(size = 13)),
-                     xaxis = list(title = "Planting date"), yaxis = list(title = "Out of 100 forecasts", range = c(0, 100)))
-  })
-  output$ol_definitions <- renderUI({
-    if (is.null(OL_DEF)) return(NULL)
-    tags$details(class = "filter-note", style = "margin-top: 12px;",
-      tags$summary("How these are worked out"),
-      tags$ul(
-        tags$li("Rains start: the first time 25 mm fall within 3 days, starting on a rainy day, and are not followed ",
-                "by 9 days in a row without rain in the next 3 weeks (", OL_DEF$rains_start, ")."),
-        tags$li("Rains stop: the first day from February with less than 10 mm over the next 20 days (",
-                OL_DEF$rains_end, ")."),
-        tags$li("Dry spell: ", OL_DEF$dry_spell, ", counted between the start and the stop of the rains."),
-        tags$li("Expected rain is the middle value over the forecasts; the range is the middle 8 out of 10.")))
+                     xaxis = list(title = "Planting date"), yaxis = list(title = "Chance (%)", range = c(0, 100)))
   })
 }
 

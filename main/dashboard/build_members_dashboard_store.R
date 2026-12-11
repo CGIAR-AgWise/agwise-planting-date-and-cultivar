@@ -59,6 +59,31 @@ source(file.path(repo_root, "main/DSSAT/onset_rules.R"))
 options(agwise.onset_rules_csv = file.path(repo_root, "main/DSSAT/onset_rules.csv"))
 source(file.path(script_dir, "members_rain_outlook.R"))
 
+# Government onset window per site from the run's planting-dates table (the
+# date column and its "_end" twin when the table has one); NULL when the
+# planting dates were not read from a table
+govt_onset_of <- function(meta, sites) {
+  src <- meta$planting_dates$source %||% ""
+  m <- regmatches(src, regexec("^(.+\\.csv) \\(column ([^)]+)\\)$", src))[[1]]
+  if (length(m) != 3) return(NULL)
+  f <- if (grepl("^(/|~)", m[2])) path.expand(m[2]) else file.path(repo_root, m[2])
+  if (!file.exists(f)) {
+    alt <- list.files(file.path(repo_root, "usecases", "inputs"), basename(f), recursive = TRUE, full.names = TRUE)
+    if (!length(alt)) { warning("Planting-dates table not found: ", m[2]); return(NULL) }
+    f <- alt[1]
+  }
+  tab <- utils::read.csv(f, stringsAsFactors = FALSE)
+  end_col <- sub("start", "end", m[3])
+  start <- as.Date(tab[[m[3]]])
+  end <- if (end_col != m[3] && end_col %in% names(tab)) as.Date(tab[[end_col]]) else start
+  k <- vapply(seq_len(nrow(sites)), function(i)
+    which.min((tab$lat - sites$XLAT[i])^2 + (tab$lon - sites$LONG[i])^2), 1L)
+  near <- sqrt((tab$lat[k] - sites$XLAT)^2 + (tab$lon[k] - sites$LONG)^2) <= 0.01
+  data.frame(XLAT = sites$XLAT, LONG = sites$LONG,
+             govt_onset_start = dplyr::if_else(near, start[k], as.Date(NA)),
+             govt_onset_end = dplyr::if_else(near, end[k], as.Date(NA)))
+}
+
 usecases_dir <- file.path(repo_root, "data", "usecases")
 results_dir <- file.path(usecases_dir, "results")
 store_dir <- file.path(results_dir, "members_dashboard_store")
@@ -117,6 +142,8 @@ for (d in rec_dirs) {
       }
       ol <- build_rain_outlook(export_cache[[key]]$ex, export_cache[[key]]$tabs, opts)
       if (!is.na(pdat_cutoff)) ol$planting <- ol$planting[as.Date(ol$planting$PDAT) >= pdat_cutoff, ]
+      go <- govt_onset_of(meta, unique(ol$site[, c("XLAT", "LONG")]))
+      if (!is.null(go)) ol$site <- dplyr::left_join(ol$site, go, by = c("XLAT", "LONG"))
       for (t in names(ol)) {
         x <- ol[[t]]; x$country <- meta$country; x$crop <- meta$crop; x$usecase <- usecase; x$weather_export <- export
         parts[[paste0("outlook_", t)]] <- c(parts[[paste0("outlook_", t)]], list(x))

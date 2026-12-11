@@ -19,8 +19,10 @@ PANEL_AVERSE <- "Risk-averse: best bad season (P10)"
 
 ### Point x option statistics over members
 member_option_stats <- function(df, shortfall_fraction = 0.5) {
+  # district inputs carry an aggregated "unfinished" instead of MDAT
+  if (!"unfinished" %in% names(df)) df$unfinished <- is.na(df$MDAT)
   df <- df %>%
-    dplyr::mutate(week = TRNO - 1L, unfinished = is.na(MDAT), PDAT = as.Date(PDAT))
+    dplyr::mutate(week = TRNO - 1L, PDAT = as.Date(PDAT))
   # members where the option has the point's top yield (ties share the win)
   best <- df %>%
     dplyr::group_by(zone, XLAT, LONG, member) %>%

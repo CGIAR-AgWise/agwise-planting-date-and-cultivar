@@ -17,7 +17,9 @@
 # Data: the partitioned store built by ../build_members_dashboard_store.R
 # (options / recommendations / member_yields / outlook_*, by
 # country/crop/usecase), so new usecases and countries appear by rebuilding
-# the store, with no code change.
+# the store, with no code change. With districts in the store, every table
+# can be shown per district instead of per point (districts/<how>/<set>/:
+# spatial aggregate within each member, then member statistics and ranks).
 #
 # Works as a laptop bundle (data/ next to this file) or in the repo (falls
 # back to ../../../data/usecases/results/). Fully offline: no basemap tiles.
@@ -50,15 +52,29 @@ STORE_DIR <- resolve_first_existing(
 GADM_ROOT <- Filter(dir.exists, c(file.path(getwd(), "data", "countries"),
                                   file.path(getwd(), "..", "..", "..", "data", "countries")))[1]
 
-opt_ds <- arrow::open_dataset(file.path(STORE_DIR, "options"))
-yld_ds <- arrow::open_dataset(file.path(STORE_DIR, "member_yields"))
-open_if <- function(name) {
-  d <- file.path(STORE_DIR, name)
+TABLES <- c("options", "member_yields", "outlook_weekly", "outlook_site", "outlook_planting")
+open_tables <- function(root) setNames(lapply(TABLES, function(t) {
+  d <- file.path(root, t)
   if (dir.exists(d)) arrow::open_dataset(d) else NULL
+}), TABLES)
+# Point tables, and district tables per spatial aggregate and point set
+DS <- list(points = open_tables(STORE_DIR))
+DISTRICT_DIR <- file.path(STORE_DIR, "districts")
+DISTRICT_HOWS <- if (dir.exists(DISTRICT_DIR))
+  intersect(c("median", "mean"), list.dirs(DISTRICT_DIR, full.names = FALSE, recursive = FALSE)) else character(0)
+for (h in DISTRICT_HOWS) for (set in c("all", "crop_mask")) {
+  r <- file.path(DISTRICT_DIR, h, set)
+  if (dir.exists(r)) DS[[paste(h, set, sep = "/")]] <- open_tables(r)
 }
-ol_week_ds <- open_if("outlook_weekly")
-ol_site_ds <- open_if("outlook_site")
-ol_plant_ds <- open_if("outlook_planting")
+opt_ds <- DS$points$options
+# Season outlook of whole regions (every combination), shown when nothing is selected
+AREA_DIR <- file.path(STORE_DIR, "areas")
+AREA <- list()
+for (h in c("median", "mean")) for (set in c("all", "crop_mask")) for (t in c("weekly", "site")) {
+  r <- file.path(AREA_DIR, h, set, paste0("outlook_area_", t))
+  if (dir.exists(r)) AREA[[paste(h, set, t, sep = "/")]] <- arrow::open_dataset(r)
+}
+AREA_HOWS <- intersect(c("median", "mean"), sub("/.*", "", names(AREA)))
 OL_DEF <- {
   f <- file.path(STORE_DIR, "metadata", "outlook_definitions.json")
   if (file.exists(f)) jsonlite::fromJSON(f) else NULL
@@ -152,6 +168,13 @@ load_country_outline <- function(country_name) {
   }, error = function(e) NULL)
 }
 
+load_districts <- function(country_name) {
+  iso3 <- suppressWarnings(countrycode::countrycode(country_name, "country.name", "iso3c"))
+  f <- file.path(DISTRICT_DIR, "boundaries", paste0(iso3, "_ADM2.geojson"))
+  if (is.na(iso3) || !file.exists(f)) return(NULL)
+  sf::st_read(f, quiet = TRUE)
+}
+
 base_map <- function(id, outline, bounds) {
   m <- leaflet::leaflet(elementId = id, options = leaflet::leafletOptions(preferCanvas = TRUE)) %>%
     leaflet::addPolygons(data = WORLD_OUTLINE, fillColor = "#f0efe9", fillOpacity = 1,
@@ -166,7 +189,7 @@ base_map <- function(id, outline, bounds) {
 
 pixel_key <- function(lat, lon) sprintf("%.4f_%.4f", lat, lon)
 date_lab <- function(type, cuts, p) format(as.Date(cuts, origin = "1970-01-01"), "%d %b")
-kg <- function(x) format(round(x), big.mark = ",")
+kg <- function(x) format(round(x), big.mark = ",", trim = TRUE)
 
 resolve_crop <- function(country, current, combos) {
   crops <- sort(unique(combos$crop[combos$country == country]))
@@ -252,6 +275,15 @@ ui <- fluidPage(
       side_controls("L"),
       side_controls("R"),
       hr(),
+      if (length(DISTRICT_HOWS)) tagList(
+        radioButtons("unit", "Show results for", choices = c("Points" = "points", "Districts" = "districts"),
+                     selected = "points", inline = TRUE),
+        conditionalPanel("input.unit == 'districts'",
+          if (length(DISTRICT_HOWS) > 1) selectInput("spatial_how", "District value", choices = DISTRICT_HOWS),
+          div(class = "filter-note",
+              "District values: for each forecast member, the ", DISTRICT_HOWS[1], " over the district's points ",
+              "(crop-mask points only when the crop mask is ticked); every statistic, chance and ranking is then ",
+              "worked out from those district values, as for a single point."))),
       checkboxGroupInput("zone", "Region", choices = NULL),
       checkboxInput("mask_only", "Crop mask only", value = FALSE),
       radioButtons("date_mode", "Planting date",
@@ -270,7 +302,7 @@ ui <- fluidPage(
       radioButtons("rank", "Option shown (rank)", choices = 1:MAX_RANK, selected = 1, inline = TRUE),
       div(class = "filter-note",
           "Rank 1 is each side's recommendation; higher ranks are the next-best alternatives. ",
-          "Click a point on any map to see its full range of options below.")),
+          "Click a point or district on any map to see its full range of options below.")),
     mainPanel(width = 9,
       tabsetPanel(id = "tab",
       tabPanel("Recommendations",
@@ -351,17 +383,27 @@ server <- function(input, output, session) {
     }
   })
 
+  # Tables of the unit shown: points, or districts (spatial aggregate x point set)
+  district_mode <- reactive(identical(input$unit, "districts") && length(DISTRICT_HOWS) > 0)
+  ds <- function(t) {
+    if (!district_mode()) return(DS$points[[t]])
+    DS[[paste(input$spatial_how %||% DISTRICT_HOWS[1], if (isTRUE(input$mask_only)) "crop_mask" else "all",
+              sep = "/")]][[t]]
+  }
+  unit_word <- reactive(if (district_mode()) "districts" else "locations")
+  districts_sf <- reactive(if (district_mode()) load_districts(input$country) else NULL)
+
   sides <- setNames(nm = names(SIDES))
   meta <- lapply(sides, function(s) reactive({ req(run_of(s)); read_meta(run_of(s), input$crop) }))
   scen <- function(s) scenario_of(meta[[s]]())
   scope_opt <- lapply(sides, function(s) reactive({
     req(input$country, input$crop, run_of(s))
     cn <- input$country; cr <- input$crop; u <- run_of(s)
-    opt_ds %>% dplyr::filter(country == cn, crop == cr, usecase == u) %>% dplyr::collect()
+    ds("options") %>% dplyr::filter(country == cn, crop == cr, usecase == u) %>% dplyr::collect()
   }))
   scope_yld <- lapply(sides, function(s) reactive({
     cn <- input$country; cr <- input$crop; u <- run_of(s)
-    yld_ds %>% dplyr::filter(country == cn, crop == cr, usecase == u) %>%
+    ds("member_yields") %>% dplyr::filter(country == cn, crop == cr, usecase == u) %>%
       dplyr::select(XLAT, LONG, Cultivar, week, member, HWAH) %>% dplyr::collect()
   }))
   both_opt <- reactive(dplyr::bind_rows(scope_opt$L(), scope_opt$R()))
@@ -451,7 +493,7 @@ server <- function(input, output, session) {
 
   # One row per location: the rank-1 option of each side within the view
   recs <- reactive({
-    keep <- c("zone", "XLAT", "LONG", "in_crop_mask")
+    keep <- intersect(c("zone", "XLAT", "LONG", "in_crop_mask", "district", "n_points"), names(view_opt$L()))
     vars <- c("Cultivar", "week", "PDAT", "mean", "p10", "es10", "median", "p90", "p_best", "p_shortfall", "p_unfinished")
     side <- function(s) {
       o <- view_opt[[s]]()
@@ -460,7 +502,7 @@ server <- function(input, output, session) {
         d <- dplyr::left_join(d, pbest_in_view(s, o), by = c("XLAT", "LONG", "Cultivar", "week"))
         d$p_best <- d$pb; d$pb <- NULL
       }
-      names(d)[-(1:4)] <- paste0(s, "_", vars)
+      names(d)[-seq_along(keep)] <- paste0(s, "_", vars)
       d
     }
     r <- dplyr::inner_join(side("L"), side("R"), by = keep)
@@ -480,8 +522,8 @@ server <- function(input, output, session) {
                          format(as.Date(input$pdate) + 6, "%d %b")),
       week = sprintf("planting %s week(s) after each location's first date", input$pweek))
     pct <- function(x) if (length(x)) 100 * mean(x) else 0
-    paste(sprintf("%s, %s, %s: %s locations on both sides. The two sides pick the same option at %s (%.0f%%) and the same cultivar at %s (%.0f%%).",
-                  input$crop, input$country, when, kg(nrow(r)), kg(sum(r$same_choice)), pct(r$same_choice),
+    paste(sprintf("%s, %s, %s: %s %s on both sides. The two sides pick the same option at %s (%.0f%%) and the same cultivar at %s (%.0f%%).",
+                  input$crop, input$country, when, kg(nrow(r)), unit_word(), kg(sum(r$same_choice)), pct(r$same_choice),
                   kg(sum(r$same_cultivar)), pct(r$same_cultivar)))
   })
 
@@ -508,17 +550,35 @@ server <- function(input, output, session) {
   })
   output$hdr_conf <- renderUI({ req(meta$L()); side_header("L", "(share of members in which that option is the location's best)") })
 
+  # Hover text: cultivar, date and the value the side's strategy ranks on
+  metric_text <- function(st, x) if (st$metric == "p_shortfall") sprintf("%.0f%% chance of a poor season", 100 * x)
+                                 else sprintf("%s kg/ha", kg(x))
+  hover <- function(d, txt) if (district_mode()) paste0(d$district, ": ", txt) else txt
+  option_text <- function(cv, pd, st, x) sprintf("%s, %s, %s", cv, sub("^0", "", format(pd, "%d %b")), metric_text(st, x))
   label_of <- function(d, s) {
     if (nrow(d) == 0) return(NULL)
-    sprintf("%s · %s | %s | %s | mean %s | P10 %s | worst-10%% mean %s kg/ha | poor-season chance %.0f%%",
-            SIDES[[s]], scen(s), d$Cultivar, format(d$PDAT, "%d %b"), kg(d$mean), kg(d$p10), kg(d$es10),
-            100 * d$p_shortfall)
+    st <- strat(s)
+    hover(d, option_text(d$Cultivar, d$PDAT, st, d[[st$metric]]))
+  }
+  # Locations as dots, or districts as filled polygons; layer ids are the
+  # location key either way, so clicks work the same
+  draw_units <- function(m, d, colour, label) {
+    m <- leaflet::clearGroup(m, "units")
+    if (nrow(d) == 0) return(m)
+    g <- districts_sf()
+    if (district_mode() && !is.null(g)) {
+      g <- g[match(d$district, g$district), ]
+      leaflet::addPolygons(m, data = g, fillColor = colour, fillOpacity = 0.85, color = "white", weight = 1,
+                           label = label, layerId = pixel_key(d$XLAT, d$LONG), group = "units",
+                           highlightOptions = leaflet::highlightOptions(weight = 3, color = "#333333"))
+    } else {
+      leaflet::addCircleMarkers(m, data = d, lng = ~LONG, lat = ~XLAT, radius = 5, stroke = FALSE,
+                                fillOpacity = 0.85, color = colour, label = label,
+                                layerId = pixel_key(d$XLAT, d$LONG), group = "units")
+    }
   }
   add_points <- function(id, d, colour, pal, values, title, label, fmt = leaflet::labelFormat()) {
-    leaflet::leafletProxy(id) %>% leaflet::clearMarkers() %>% leaflet::clearControls() %>%
-      leaflet::addCircleMarkers(data = d, lng = ~LONG, lat = ~XLAT, radius = 5, stroke = FALSE,
-                                fillOpacity = 0.85, color = colour, label = label,
-                                layerId = if (nrow(d)) pixel_key(d$XLAT, d$LONG) else NULL) %>%
+    leaflet::leafletProxy(id) %>% leaflet::clearControls() %>% draw_units(d, colour, label) %>%
       leaflet::addLegend("bottomright", pal = pal, values = values, title = title, labFormat = fmt)
   }
 
@@ -543,23 +603,18 @@ server <- function(input, output, session) {
   observe({
     r <- recs()
     pal_a <- leaflet::colorFactor(unname(AGREEMENT), levels = names(AGREEMENT))
-    lab <- if (nrow(r)) sprintf("%s | Left (%s, %s): %s %s, mean %s | Right (%s, %s): %s %s, mean %s",
-                                r$agreement, scen("L"), sub(" farmer", "", strat("L")$label), r$L_Cultivar,
-                                format(r$L_PDAT, "%d %b"), kg(r$L_mean), scen("R"), sub(" farmer", "", strat("R")$label),
-                                r$R_Cultivar, format(r$R_PDAT, "%d %b"), kg(r$R_mean)) else NULL
-    leaflet::leafletProxy("map_diff") %>% leaflet::clearMarkers() %>% leaflet::clearControls() %>%
-      leaflet::addCircleMarkers(data = r, lng = ~LONG, lat = ~XLAT, radius = 5, stroke = FALSE,
-                                fillOpacity = 0.85, color = pal_a(r$agreement), label = lab,
-                                layerId = if (nrow(r)) pixel_key(r$XLAT, r$LONG) else NULL) %>%
+    side_opt <- function(s) { st <- strat(s); p <- paste0(s, "_")
+      option_text(r[[paste0(p, "Cultivar")]], r[[paste0(p, "PDAT")]], st, r[[paste0(p, st$metric)]]) }
+    lab <- if (nrow(r)) hover(r, sprintf("Left: %s<br>Right: %s", side_opt("L"), side_opt("R"))) else NULL
+    if (!is.null(lab)) lab <- lapply(lab, htmltools::HTML)
+    leaflet::leafletProxy("map_diff") %>% leaflet::clearControls() %>%
+      draw_units(r, pal_a(r$agreement), lab) %>%
       leaflet::addLegend("bottomright", colors = unname(AGREEMENT), labels = names(AGREEMENT), title = "Left vs right")
     pal_c <- leaflet::colorNumeric("Purples", c(0, 100))
-    leaflet::leafletProxy("map_conf") %>% leaflet::clearMarkers() %>% leaflet::clearControls() %>%
-      leaflet::addCircleMarkers(data = r, lng = ~LONG, lat = ~XLAT, radius = 5, stroke = FALSE,
-                                fillOpacity = 0.85, color = pal_c(100 * r$L_p_best),
-                                label = if (nrow(r)) sprintf("Left · %s: %s %s best in %.0f%% of members", scen("L"),
-                                                             r$L_Cultivar, format(r$L_PDAT, "%d %b"),
-                                                             100 * r$L_p_best) else NULL,
-                                layerId = if (nrow(r)) pixel_key(r$XLAT, r$LONG) else NULL) %>%
+    leaflet::leafletProxy("map_conf") %>% leaflet::clearControls() %>%
+      draw_units(r, pal_c(100 * r$L_p_best),
+                 if (nrow(r)) hover(r, sprintf("%s, %s, best in %.0f%% of forecasts", r$L_Cultivar,
+                                               format(r$L_PDAT, "%d %b"), 100 * r$L_p_best)) else NULL) %>%
       leaflet::addLegend("bottomright", pal = pal_c, values = c(0, 100), title = "Members (%)")
   })
 
@@ -571,7 +626,7 @@ server <- function(input, output, session) {
       d, x = ~Cultivar, y = d[[y]], color = ~Cultivar, colors = CULTIVAR_COLORS, type = "box",
       boxpoints = "all", jitter = 0.4, pointpos = 0, fillcolor = "rgba(0,0,0,0)",
       line = list(color = "rgba(0,0,0,0)"), showlegend = FALSE,
-      text = sprintf("%s | %s | %s", d$zone, format(d$PDAT, "%d %b"), kg(d[[y]])), hoverinfo = "text") %>%
+      text = hover(d, sprintf("%s, %s", format(d$PDAT, "%d %b"), kg(d[[y]]))), hoverinfo = "text") %>%
       plotly::layout(xaxis = list(title = "Cultivar"), yaxis = list(title = ylab, range = yrange))
   }
   for (s in sides) local({
@@ -597,7 +652,7 @@ server <- function(input, output, session) {
         d, x = ~PDAT, color = ~Cultivar, colors = CULTIVAR_COLORS, type = "histogram",
         xbins = list(start = format(as.POSIXct(bin_start) - 43200, "%Y-%m-%d %H:%M:%S"), size = 7 * 86400000)) %>%
         plotly::layout(barmode = "stack", xaxis = list(title = "Planting date", range = range(both_opt()$PDAT) + c(-4, 4)),
-                       yaxis = list(title = "Locations"))
+                       yaxis = list(title = tools::toTitleCase(unit_word())))
     })
   })
 
@@ -615,7 +670,7 @@ server <- function(input, output, session) {
     if (nrow(d) == 0) return(plotly::plotly_empty())
     plotly::plot_ly(d, x = ~x, y = ~n, color = ~Cultivar, colors = CULTIVAR_COLORS, type = "bar") %>%
       plotly::layout(barmode = "stack", title = list(text = "Recommended cultivar", font = list(size = 13)),
-                     xaxis = list(title = "", tickfont = list(size = 9)), yaxis = list(title = "Locations"))
+                     xaxis = list(title = "", tickfont = list(size = 9)), yaxis = list(title = tools::toTitleCase(unit_word())))
   })
   output$bar_week <- renderPlotly({
     d <- long_recs() %>% dplyr::count(side, week) %>% dplyr::mutate(side = gsub("<br>", " · ", side))
@@ -625,7 +680,7 @@ server <- function(input, output, session) {
                     type = "bar") %>%
       plotly::layout(barmode = "group", title = list(text = "Recommended planting date", font = list(size = 13)),
                      xaxis = list(title = "Weeks after the first planting date", dtick = 1),
-                     yaxis = list(title = "Locations"), legend = list(orientation = "h", y = -0.3))
+                     yaxis = list(title = tools::toTitleCase(unit_word())), legend = list(orientation = "h", y = -0.3))
   })
 
   # Point drill-down: last clicked point on any map, shown for both runs
@@ -633,8 +688,12 @@ server <- function(input, output, session) {
   for (id in map_ids) local({
     i <- id
     observeEvent(input[[paste0(i, "_marker_click")]], clicked(input[[paste0(i, "_marker_click")]]$id))
+    observeEvent(input[[paste0(i, "_shape_click")]], {
+      id <- input[[paste0(i, "_shape_click")]]$id
+      if (!is.null(id)) clicked(id)
+    })
   })
-  observeEvent(list(input$country, input$crop), clicked(NULL))
+  observeEvent(list(input$country, input$crop, input$unit), clicked(NULL))
   point_opts <- lapply(sides, function(s) reactive({
     req(clicked())
     o <- scope_opt[[s]]()
@@ -645,7 +704,7 @@ server <- function(input, output, session) {
     if (length(v)) c(0, max(v, na.rm = TRUE) * 1.05) else NULL
   })
   output$point_note <- renderUI({
-    if (is.null(clicked())) return(div(class = "filter-note", "Click a point on any map."))
+    if (is.null(clicked())) return(div(class = "filter-note", "Click a point or district on any map."))
     o <- point_opts$L(); req(nrow(o) > 0)
     line <- function(s) {
       p <- point_opts[[s]](); if (nrow(p) == 0) return(NULL)
@@ -655,8 +714,10 @@ server <- function(input, output, session) {
       }, "")
       div(class = "filter-note", side_tag(s), sprintf("%s run: %s.", scen(s), paste(txt, collapse = "; ")))
     }
-    tagList(div(class = "filter-note", sprintf("%s (%.3f, %.3f). Choices of every strategy in each side's run:",
-                                               o$zone[1], o$XLAT[1], o$LONG[1])), line("L"), line("R"))
+    where <- if (district_mode()) sprintf("%s district (%s, %d points)", o$district[1], o$zone[1], o$n_points[1])
+             else sprintf("%s (%.3f, %.3f)", o$zone[1], o$XLAT[1], o$LONG[1])
+    tagList(div(class = "filter-note", sprintf("%s. Choices of every strategy in each side's run:", where)),
+            line("L"), line("R"))
   })
   marks <- list(yield_max = c("star", "#2a78d6", "mean"), careful = c("diamond", "#eb6834", "p10"),
                 expected_shortfall = c("square", "#1baf7a", "es10"), safety_first = c("triangle-up", "#6250d6", "mean"))
@@ -687,7 +748,8 @@ server <- function(input, output, session) {
     output[[paste0("point_box_", sd)]] <- renderPlotly({
       o <- point_opts[[sd]](); req(nrow(o) > 0)
       cn <- input$country; cr <- input$crop; u <- run_of(sd); la <- o$XLAT[1]; lo <- o$LONG[1]
-      y <- yld_ds %>% dplyr::filter(country == cn, crop == cr, usecase == u, XLAT == la, LONG == lo) %>% dplyr::collect()
+      y <- ds("member_yields") %>% dplyr::filter(country == cn, crop == cr, usecase == u, XLAT == la, LONG == lo) %>%
+        dplyr::collect()
       y$date <- format(o$PDAT[match(y$week, o$week)], "%d %b")
       y$date <- factor(y$date, unique(y$date[order(y$week)]))
       plotly::plot_ly(y, x = ~date, y = ~HWAH, color = ~Cultivar, colors = CULTIVAR_COLORS, type = "box") %>%
@@ -702,7 +764,8 @@ server <- function(input, output, session) {
     side_text("R"), "."))
   output$table <- DT::renderDT({
     r <- recs()
-    d <- data.frame(Region = r$zone, Latitude = r$XLAT, Longitude = r$LONG, check.names = FALSE)
+    d <- if (district_mode()) data.frame(Region = r$zone, District = r$district, Points = r$n_points, check.names = FALSE)
+         else data.frame(Region = r$zone, Latitude = r$XLAT, Longitude = r$LONG, check.names = FALSE)
     for (s in sides) {
       d[[paste(s, "cultivar")]] <- r[[paste0(s, "_Cultivar")]]
       d[[paste(s, "date")]] <- r[[paste0(s, "_PDAT")]]
@@ -716,7 +779,7 @@ server <- function(input, output, session) {
     DT::datatable(d, rownames = FALSE, extensions = "Buttons",
                   options = list(dom = "Blfrtip", buttons = c("csv", "excel"), pageLength = 15)) %>%
       DT::formatRound(num, digits = 0) %>%
-      DT::formatRound(c("Latitude", "Longitude"), digits = 3)
+      DT::formatRound(intersect(c("Latitude", "Longitude"), names(d)), digits = 3)
   })
 
   # ---------------------------------------------------------------- Season outlook
@@ -724,14 +787,14 @@ server <- function(input, output, session) {
   # or the clicked location with the planting dates it was simulated with
   fmt_d <- function(d) sub("^0", "", format(as.Date(d), "%d %b"))
   med_date <- function(x) as.Date(stats::median(as.numeric(as.Date(x)), na.rm = TRUE), origin = "1970-01-01")
-  ol_scope <- function(ds) reactive({
-    req(!is.null(ds), input$country, input$crop, run_of("L"))
+  ol_scope <- function(t) reactive({
+    req(!is.null(ds(t)), input$country, input$crop, run_of("L"))
     cn <- input$country; cr <- input$crop; u <- run_of("L")
-    ds %>% dplyr::filter(country == cn, crop == cr, usecase == u) %>% dplyr::collect()
+    ds(t) %>% dplyr::filter(country == cn, crop == cr, usecase == u) %>% dplyr::collect()
   })
-  ol_site <- ol_scope(ol_site_ds)
-  ol_week <- ol_scope(ol_week_ds)
-  ol_plant <- ol_scope(ol_plant_ds)
+  ol_site <- ol_scope("outlook_site")
+  ol_week <- ol_scope("outlook_weekly")
+  ol_plant <- ol_scope("outlook_planting")
   ol_keys <- reactive({
     o <- scope_opt$L(); o <- o[o$zone %in% input$zone, ]
     if (isTRUE(input$mask_only)) o <- o[o$in_crop_mask, ]
@@ -741,15 +804,26 @@ server <- function(input, output, session) {
     k <- clicked()
     if (!is.null(k) && k %in% pixel_key(ol_site()$XLAT, ol_site()$LONG)) k else NULL
   })
-  ol_used <- reactive(if (is.null(ol_sel())) ol_keys() else ol_sel())
-  ol_site_view <- reactive({ s <- ol_site(); s[pixel_key(s$XLAT, s$LONG) %in% ol_used(), ] })
+  # Nothing selected: the regions in view, aggregated within each member in the
+  # store (district mode: the chosen district value; points: the first built)
+  ol_area <- function(t) reactive({
+    how <- if (district_mode()) input$spatial_how %||% AREA_HOWS[1] else AREA_HOWS[1]
+    d <- AREA[[paste(how, if (isTRUE(input$mask_only)) "crop_mask" else "all", t, sep = "/")]]
+    req(!is.null(d), input$country, input$crop, run_of("L"), length(input$zone) > 0)
+    cn <- input$country; cr <- input$crop; u <- run_of("L")
+    zs <- intersect(sort(input$zone), unique(scope_opt$L()$zone))
+    a <- paste(zs, collapse = "|")
+    d %>% dplyr::filter(country == cn, crop == cr, usecase == u, area == a) %>% dplyr::collect()
+  })
+  ol_area_site <- ol_area("site")
+  ol_area_week <- ol_area("weekly")
+  ol_site_view <- reactive({
+    if (is.null(ol_sel())) return(ol_area_site())
+    s <- ol_site(); s[pixel_key(s$XLAT, s$LONG) == ol_sel(), ]
+  })
   ol_week_view <- reactive({
-    w <- ol_week(); w <- w[pixel_key(w$XLAT, w$LONG) %in% ol_used(), ]
-    w %>% dplyr::group_by(week, week_start) %>%
-      dplyr::summarise(rain_p10 = stats::median(rain_p10), rain_p50 = stats::median(rain_p50),
-                       rain_p90 = stats::median(rain_p90), p_start = mean(p_start), p_end = mean(p_end),
-                       p_dry = mean(p_dry), .groups = "drop") %>%
-      dplyr::arrange(week) %>% dplyr::mutate(mid = as.Date(week_start) + 3)
+    w <- if (is.null(ol_sel())) ol_area_week() else { w <- ol_week(); w[pixel_key(w$XLAT, w$LONG) == ol_sel(), ] }
+    w %>% dplyr::arrange(week) %>% dplyr::mutate(mid = as.Date(week_start) + 3)
   })
   ol_pdates <- reactive({
     if (is.null(ol_sel())) return(NULL)
@@ -757,10 +831,11 @@ server <- function(input, output, session) {
     p[order(p$PDAT), ]
   })
   observeEvent(input$map_ol_marker_click, clicked(input$map_ol_marker_click$id))
+  observeEvent(input$map_ol_shape_click, { id <- input$map_ol_shape_click$id; if (!is.null(id)) clicked(id) })
   observeEvent(input$clear_point, clicked(NULL))
 
   output$ol_intro <- renderUI({
-    if (is.null(ol_site_ds)) return(div(class = "about-note",
+    if (is.null(DS$points$outlook_site)) return(div(class = "about-note",
       "No season outlook in this store yet: rebuild it with build_members_dashboard_store.R."))
     req(meta$L())
     div(class = "about-note",
@@ -769,15 +844,19 @@ server <- function(input, output, session) {
                "(ensemble members); percentages are the share of those forecasts that show it. The rain is the ",
                "same for every run that uses the same forecast; it does not depend on the nutrient scenario or ",
                "the farmer strategy."),
-        tags$p("Without a selected location, the page shows typical values over all locations in view; click ",
-               "a location to see its own outlook and the planting dates used for it."))
+        tags$p("Without a selection, the page shows the regions in view as one area: for each forecast, the ",
+               if (district_mode()) input$spatial_how %||% AREA_HOWS[1] else AREA_HOWS[1],
+               " over all their points, then the chances over the forecasts. ",
+               sprintf("Click one of the %s to see its own outlook and the planting dates used for it.", unit_word())))
   })
   output$ol_where <- renderText({
     if (is.null(ol_sel())) {
-      sprintf("All %s locations in view (typical values)", kg(length(ol_keys())))
+      sprintf("%s (%s %s in view)", paste(sub(" Region", "", sort(input$zone)), collapse = ", "),
+              kg(length(ol_keys())), unit_word())
     } else {
       s <- ol_site_view(); req(nrow(s) > 0)
-      sprintf("Location near %.3f, %.3f (%s)", s$XLAT[1], s$LONG[1], s$zone[1])
+      if (district_mode()) sprintf("%s district (%s, %d points)", s$district[1], s$zone[1], s$n_points[1])
+      else sprintf("Location near %.3f, %.3f (%s)", s$XLAT[1], s$LONG[1], s$zone[1])
     }
   })
   output$ol_summary <- renderUI({
@@ -820,26 +899,23 @@ server <- function(input, output, session) {
     v <- as.numeric(as.Date(s$start_p50))
     pal <- leaflet::colorNumeric("viridis", range(v, na.rm = TRUE), reverse = TRUE, na.color = "#bbbbbb")
     m <- m %>%
-      leaflet::addCircleMarkers(data = s, lng = ~LONG, lat = ~XLAT, radius = 5, stroke = FALSE, fillOpacity = 0.85,
-                                color = pal(v), layerId = pixel_key(s$XLAT, s$LONG),
-                                label = sprintf("%s: rains most likely start %s and stop %s",
-                                                sub(" Region", "", s$zone), fmt_d(s$start_p50), fmt_d(s$end_p50))) %>%
+      draw_units(s, pal(v), hover(s, sprintf("Rains start %s, stop %s", fmt_d(s$start_p50), fmt_d(s$end_p50)))) %>%
       leaflet::addLegend("bottomright", pal = pal, values = v, title = "Rains start", labFormat = date_lab)
-    k <- isolate(ol_sel())
-    if (!is.null(k)) {
-      x <- s[pixel_key(s$XLAT, s$LONG) == k, ]
-      m <- leaflet::addCircleMarkers(m, data = x, lng = ~LONG, lat = ~XLAT, radius = 10, color = "black",
-                                     weight = 2, fill = FALSE, group = "selected")
-    }
-    m
+    mark_selected(m, isolate(ol_sel()))
   })
-  observeEvent(ol_sel(), ignoreNULL = FALSE, {
-    p <- leaflet::leafletProxy("map_ol") %>% leaflet::clearGroup("selected")
-    k <- ol_sel(); if (is.null(k)) return()
+  # Ring round the selected location, or outline of the selected district
+  mark_selected <- function(m, k) {
+    m <- leaflet::clearGroup(m, "selected")
+    if (is.null(k)) return(m)
     s <- ol_site(); x <- s[pixel_key(s$XLAT, s$LONG) == k, ]
-    leaflet::addCircleMarkers(p, data = x, lng = ~LONG, lat = ~XLAT, radius = 10, color = "black",
-                              weight = 2, fill = FALSE, group = "selected")
-  })
+    g <- districts_sf()
+    if (district_mode() && !is.null(g) && nrow(x))
+      leaflet::addPolygons(m, data = g[g$district == x$district[1], ], fill = FALSE, color = "black",
+                           weight = 3, group = "selected")
+    else leaflet::addCircleMarkers(m, data = x, lng = ~LONG, lat = ~XLAT, radius = 10, color = "black",
+                                   weight = 2, fill = FALSE, group = "selected")
+  }
+  observeEvent(ol_sel(), ignoreNULL = FALSE, mark_selected(leaflet::leafletProxy("map_ol"), ol_sel()))
 
   # Government onset outlook as a grey band and, for a selected location, its
   # planting dates as dashed lines numbered 1, 2, ...
@@ -916,8 +992,9 @@ server <- function(input, output, session) {
   })
 
   output$ol_plant_note <- renderUI({
-    if (is.null(ol_pdates())) return(div(class = "filter-note", "Click a location to see its planting dates."))
-    div(class = "filter-note", sprintf("For each planting date used at this location: the rain in the %d days after ",
+    if (is.null(ol_pdates())) return(div(class = "filter-note",
+                                         sprintf("Click one of the %s to see its planting dates.", unit_word())))
+    div(class = "filter-note", sprintf("For each planting date used here: the rain in the %d days after ",
                                        OL_DEF$after_planting_days %||% 30),
         "planting, and the chance (% of forecasts) of 7 or more days in a row without rain at any point in those ",
         "4 weeks (so it is higher than the chance in any single week above).")

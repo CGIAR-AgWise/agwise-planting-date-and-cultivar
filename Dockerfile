@@ -44,6 +44,8 @@ ENV AGWISE_DATA_BIN=/usr/local/bin/agwise-data \
 
 # DSSAT-CSM binary and support files (genotype files, MODEL.ERR, Data/)
 COPY dssat-bin/v4.8.1.40 /opt/DSSAT/v4.8.1.40
+# Blob storage drops the executable bit
+RUN chmod +x /opt/DSSAT/v4.8.1.40/dscsm048
 
 # blobfuse2 mounts the blob cache and the output container
 # (needs --cap-add SYS_ADMIN --security-opt apparmor:unconfined --device /dev/fuse)

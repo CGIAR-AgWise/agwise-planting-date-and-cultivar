@@ -113,7 +113,8 @@ write_members_recommendations <- function(
   members <- sort(unique(all_members$member))
   meta <- list(
     usecase = paste0("useCase_", complete_usecase$country_name, "_", complete_usecase$use_case_name),
-    description = complete_usecase$name, country = complete_usecase$country_name,
+    description = complete_usecase$name, run_description = complete_usecase$run_description,
+    country = complete_usecase$country_name,
     crop = complete_usecase$crop,
     created_utc = format(Sys.time(), tz = "UTC", "%Y-%m-%dT%H:%M:%SZ"),
     git_commit = tryCatch(system2("git", c("-C", repo_root, "rev-parse", "HEAD"), stdout = TRUE),

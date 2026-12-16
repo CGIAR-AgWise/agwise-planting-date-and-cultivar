@@ -16,18 +16,32 @@
     if (!s.length) return NaN; const k = (s.length - 1) / 2; return (s[Math.floor(k)] + s[Math.ceil(k)]) / 2; };
 
   // ------------------------------------------------------------------ constants
+  // short: one plain phrase; about: the same in simple statistical terms ({n} = forecast members,
+  // {k} = the worst 10% of them); yield/yield_label: the yield shown on the yield map and box plots
   const STRATEGIES = {
-    yield_max: { label: "Yield-maximising farmer", short: "best average yield", metric: "mean",
-                 metric_label: "Mean yield (kg/ha)", keys: [["mean", -1], ["p10", -1]] },
-    careful: { label: "Careful farmer", short: "best yield in a 1-in-10 bad season (P10)", metric: "p10",
-               metric_label: "P10 yield (kg/ha)", keys: [["p10", -1], ["mean", -1]] },
-    expected_shortfall: { label: "Expected-shortfall farmer", short: "best mean of the worst 10% of seasons",
-                          metric: "es10", metric_label: "Mean of worst 10% (kg/ha)", keys: [["es10", -1], ["mean", -1]] },
-    safety_first: { label: "Safety-first farmer", short: "lowest chance of a poor season (< 50% of the usual best yield)",
-                    metric: "p_shortfall", metric_label: "Chance of a poor season (%)", keys: [["p_shortfall", 1], ["mean", -1]] },
+    yield_max: { label: "Yield-maximising farmer", short: "the biggest harvest on average", metric: "mean",
+                 metric_label: "Mean yield (kg/ha)", yield: "mean", yield_label: "Mean yield (kg/ha)",
+                 keys: [["mean", -1], ["p10", -1]],
+                 about: "the option with the highest average (mean) yield over the {n} forecasts." },
+    careful: { label: "Careful farmer", short: "a good harvest even in a 1-in-10 bad year", metric: "p10",
+               metric_label: "P10 yield (kg/ha)", yield: "p10", yield_label: "P10 yield (kg/ha)",
+               keys: [["p10", -1], ["mean", -1]],
+               about: "the option with the highest 10th-percentile yield (P10): the yield that 9 out of 10 forecasts reach or exceed." },
+    expected_shortfall: { label: "Expected-shortfall farmer", short: "the best harvest across the worst years", metric: "es10",
+                          metric_label: "Mean of worst 10% (kg/ha)", yield: "es10", yield_label: "Mean of worst 10% (kg/ha)",
+                          keys: [["es10", -1], ["mean", -1]],
+                          about: "the option with the highest average yield over the worst 10% of the forecasts (the worst {k} of {n})." },
+    safety_first: { label: "Safety-first farmer", short: "as few poor harvests as possible", metric: "p_shortfall",
+                    metric_label: "Chance of a poor season (%)", yield: "mean", yield_label: "Mean yield (kg/ha)",
+                    keys: [["p_shortfall", 1], ["mean", -1]],
+                    about: "a poor season is a forecast whose yield is below 50% of the location's best median yield (the highest " +
+                           "median yield among its options). The option with the lowest share of poor seasons over the {n} forecasts " +
+                           "wins; ties go to the higher average yield." },
   };
   const SIDES = { L: "Left", R: "Right" };
   const SIDE_COLORS = { L: "#2a78d6", R: "#eb6834" };
+  // Fill of the bars of each side in the regional plots: left solid, right hatched
+  const SIDE_PATTERN = { shape: { L: "", R: "/" }, fillmode: "overlay", fgcolor: "#ffffff", fgopacity: 0.85, size: 7, solidity: 0.35 };
   const AGREEMENT = [["Same option", "#c8c8c8"], ["Same cultivar, other date", "#eda100"], ["Other cultivar", "#e34948"]];
   const OL_COLORS = { start: "#1baf7a", stop: "#eda100", rain: "#2a78d6", dry: "#eb6834" };
   const MAX_RANK = 8;
@@ -108,20 +122,26 @@
   const ds = () => S.unit === "points" ? D.units.points
     : (D.units[S.how + "/" + (S.mask ? "crop_mask" : "all")] || D.units[S.how + "/all"]);
   const districtMode = () => S.unit === "districts";
+  // The rains start is searched from the forecast start: when most forecasts start them in its first
+  // week, the rains are likely already under way and the start quartiles are cut off
+  const UNDERWAY_SHARE = 0.5;
+  const underway = (p) => p != null && p >= UNDERWAY_SHARE;
+  // Onset-based runs: a district date is the median of its points' dates for that planting week
+  const relDist = (u) => D.info.rel_weeks && !!u.district;
+  const dateText = (u, i) => fmtD(u.opt.pdat[i]);
   const unitWord = () => districtMode() ? "districts" : "locations";
   const strat = (s) => STRATEGIES[S.strat[s]];
 
   function initControls() {
     const info = D.info;
     $("page-title").textContent = `${info.country} ${info.crop.toLowerCase()}: planting-date and cultivar recommendations from forecast members`;
-    $("page-sub").textContent = `Run ${info.run} · forecast of ${info.init} · ${info.n_members} members · built ${info.built}`;
-    $("run-card").innerHTML = `<div><b>${esc(info.country)} · ${esc(info.crop)}</b></div>
-      <div><b>Run:</b> ${esc(info.run)}</div>
-      <div><b>Yields:</b> ${esc(info.scenario)}, ${esc(info.scenario_note)}</div>
-      <div class="sub">${info.n_members} forecast members, init ${esc(info.init)} (lead ${info.lead ?? "-"}); planting dates:
-        ${esc(info.pd_source)}, ${info.pd_n} dates ${info.pd_spacing} days apart; cultivars: ${esc(info.cultivars)};
-        initial soil water index ${info.soil_water ?? "-"}; wet-day threshold before bias correction: ${esc(info.wet_threshold)}.</div>`;
-    $("about-run").textContent = `${info.scenario}: ${info.scenario_note}. ${info.description}`;
+    $("page-sub").textContent = `Forecast of ${info.init} · ${info.n_members} members · built ${info.built}`;
+    $("about-run").textContent = info.run_description;
+    $("about-wet").textContent = info.wet_sentence || "";
+    $("run-footer").textContent = `Run name: ${info.run}`;
+    const nm = info.n_members, worst = Math.ceil(0.1 * nm);
+    $("about-strategies").innerHTML = Object.values(STRATEGIES).map((st) => `<li><b>${esc(st.label.replace(" farmer", ""))}: </b>` +
+      `aims for ${esc(st.short)}. In statistical terms: ${esc(st.about.replace(/\{n\}/g, nm).replace(/\{k\}/g, worst))}</li>`).join("");
     const sc = Object.entries(STRATEGIES).map(([k, v]) => [k, v.label]);
     for (const s of ["L", "R"]) radios($("strat-" + s), "strat-" + s, sc, S.strat[s], (v) => { S.strat[s] = v; update(); });
     if (HOWS.length) {
@@ -133,7 +153,10 @@
       $("how").addEventListener("change", (e) => { S.how = e.target.value; S.clicked = null; update(); updatePoint(); });
       $("unit-note").textContent = `District values: for each forecast member, the ${HOWS[0]} over the district's points ` +
         "(crop-mask points only when the crop mask is ticked); every statistic, chance and ranking is then worked out " +
-        "from those district values, as for a single point.";
+        "from those district values, as for a single point." + (D.info.rel_weeks
+        ? " The rains start on different dates across a district, so its points are compared by planting week " +
+          "(first, second, ... date at each point); district dates are approximate: the median of its points' " +
+          "dates for that week." : "");
     } else $("unit-control").classList.add("hidden");
     $("zones").innerHTML = D.zones.map((z) => `<label><input type="checkbox" value="${esc(z)}" checked> ${esc(z)}</label>`).join("");
     $("zones").querySelectorAll("input").forEach((i) => i.addEventListener("change", () => {
@@ -223,10 +246,11 @@
     }
     return n ? s / n : NaN;
   }
-  const metricValue = (u, i, st) => st.metric === "p_shortfall" ? 100 * u.opt.p_shortfall[i] : u.opt[st.metric][i];
-  const metricText = (u, i, st) => st.metric === "p_shortfall" ? `${pct(u.opt.p_shortfall[i])}% chance of a poor season`
+  const metricText = (u, i, st) => st.metric === "p_shortfall"
+    ? `${pct(u.opt.p_shortfall[i])}% chance of a poor season, mean ${kg(u.opt.mean[i])} kg/ha`
     : `${kg(u.opt[st.metric][i])} kg/ha`;
-  const optionText = (u, i, st) => `${CV[u.opt.cv[i]]}, ${fmtD(u.opt.pdat[i])}, ${metricText(u, i, st)}`;
+  const yieldValue = (u, i, st) => u.opt[st.yield][i];
+  const optionText = (u, i, st) => `${CV[u.opt.cv[i]]}, ${dateText(u, i)}, ${metricText(u, i, st)}`;
   const hover = (u, l, txt) => u.district ? `${esc(u.locs.district[l])}: ${txt}` : txt;
 
   // ------------------------------------------------------------------ maps
@@ -293,7 +317,7 @@
     annotations: [{ text: msg || "", showarrow: false, font: { color: "#888" } }] });
 
   function sideHeader(s, what) {
-    return `<h5><span class="side-tag ${s}">${SIDES[s]}</span>${esc(D.info.scenario)} · ${esc(strat(s).label)}
+    return `<h5><span class="side-tag ${s}">${SIDES[s]}</span>${esc(strat(s).label)}
       <span class="sub">${esc(what || "(" + strat(s).short + ")")}</span></h5>`;
   }
 
@@ -314,7 +338,7 @@
     const { u, shown, recs } = V;
     for (const s of ["L", "R"]) {
       $("card-" + s).innerHTML = `<div><span class="side-tag ${s}">${SIDES[s]}</span><b>${esc(strat(s).label)}</b></div>
-        <div><b>Strategy:</b> ${esc(strat(s).short)}</div><div><b>Run:</b> ${esc(D.info.run)} (${esc(D.info.scenario)})</div>`;
+        <div><b>Strategy:</b> aims for ${esc(strat(s).short)}</div>`;
     }
     const when = S.dateMode === "all" ? "best option over all planting dates"
       : S.dateMode === "calendar" ? `planting ${fmtD(S.pdate)} - ${fmtD(S.pdate + 6)}`
@@ -326,7 +350,6 @@
 
     const pdPal = scale(PALETTES.pdat, u.pdatRange[0], u.pdatRange[1]);
     const yPal = scale(PALETTES.yield, u.yieldRange[0], u.yieldRange[1]);
-    const sPal = scale(PALETTES.reds, 0, 100);
     for (const s of ["L", "R"]) {
       const idx = shown[s], st = strat(s), locs = idx.map((i) => u.opt.loc[i]);
       const lab = (l, j) => hover(u, l, optionText(u, idx[j], st));
@@ -337,9 +360,8 @@
       drawUnits(m, u, locs, (l, j) => pdPal(u.opt.pdat[idx[j]]), lab);
       setLegend(m, legendNum("Planting date", pdPal, (d) => fmtD(Math.round(d))));
       m = getMap("map_y_" + s);
-      const pal = st.metric === "p_shortfall" ? sPal : yPal;
-      drawUnits(m, u, locs, (l, j) => pal(metricValue(u, idx[j], st)), lab);
-      setLegend(m, legendNum(st.metric_label, pal, (v) => kg(v)));
+      drawUnits(m, u, locs, (l, j) => yPal(yieldValue(u, idx[j], st)), lab);
+      setLegend(m, legendNum(st.yield_label, yPal, (v) => kg(v)));
     }
     // Agreement and confidence
     const rl = recs.map((r) => r.loc);
@@ -350,14 +372,14 @@
     const cPal = scale(PALETTES.purples, 0, 100);
     m = getMap("map_conf");
     drawUnits(m, u, rl, (l, j) => cPal(100 * recs[j].pBest),
-              (l, j) => hover(u, l, `${CV[u.opt.cv[recs[j].L]]}, ${fmtD(u.opt.pdat[recs[j].L])}, best in ${pct(recs[j].pBest)}% of forecasts`));
+              (l, j) => hover(u, l, `${CV[u.opt.cv[recs[j].L]]}, ${dateText(u, recs[j].L)}, best in ${pct(recs[j].pBest)}% of forecasts`));
     setLegend(m, legendNum("Members (%)", cPal, (v) => Math.round(v)));
 
-    // Box plots: one y range when both sides use the same measure
-    const sameMetric = strat("L").metric === strat("R").metric;
+    // Box plots: one y range when both sides show the same yield measure
+    const sameMetric = strat("L").yield === strat("R").yield;
     let yr = null;
     if (sameMetric) {
-      const v = ["L", "R"].flatMap((s) => shown[s].map((i) => metricValue(u, i, strat(s))));
+      const v = ["L", "R"].flatMap((s) => shown[s].map((i) => yieldValue(u, i, strat(s))));
       if (v.length) { const lo = Math.min(...v), hi = Math.max(...v), pad = 0.05 * (hi - lo); yr = [lo - pad, hi + pad]; }
     }
     for (const s of ["L", "R"]) {
@@ -365,18 +387,18 @@
       if (!idx.length) { empty("box_" + s); empty("pdat_" + s); continue; }
       const traces = CV.filter((c) => idx.some((i) => CV[u.opt.cv[i]] === c)).map((c) => {
         const ii = idx.filter((i) => CV[u.opt.cv[i]] === c);
-        return { type: "box", x: ii.map(() => c), y: ii.map((i) => metricValue(u, i, st)), name: c, boxpoints: "all",
+        return { type: "box", x: ii.map(() => c), y: ii.map((i) => yieldValue(u, i, st)), name: c, boxpoints: "all",
                  jitter: 0.4, pointpos: 0, fillcolor: "rgba(0,0,0,0)", line: { color: "rgba(0,0,0,0)" },
                  marker: { color: CV_COLORS[c], size: 4 }, hoverinfo: "text",
-                 text: ii.map((i) => hover(u, u.opt.loc[i], `${fmtD(u.opt.pdat[i])}, ${kg(metricValue(u, i, st))}`)) };
+                 text: ii.map((i) => hover(u, u.opt.loc[i], `${dateText(u, i)}, ${kg(yieldValue(u, i, st))} kg/ha`)) };
       });
       plot("box_" + s, traces, { showlegend: false, xaxis: { title: "Cultivar" },
-                                 yaxis: { title: st.metric_label, range: yr || undefined } });
+                                 yaxis: { title: st.yield_label, range: yr || undefined } });
       const hist = CV.filter((c) => idx.some((i) => CV[u.opt.cv[i]] === c)).map((c) => ({
         type: "histogram", name: c, marker: { color: CV_COLORS[c] },
         x: idx.filter((i) => CV[u.opt.cv[i]] === c).map((i) => ms(u.opt.pdat[i])),
         xbins: { start: ms(u.pdatRange[0]) - DAY / 2, size: 7 * DAY } }));
-      plot("pdat_" + s, hist, { barmode: "stack", xaxis: { title: "Planting date", type: "date", tickformat: "%d %b",
+      plot("pdat_" + s, hist, { barmode: "stack", xaxis: { title: relDist(u) ? "Planting date (district median of each planting week)" : "Planting date", type: "date", tickformat: "%d %b",
                                                             range: [ms(u.pdatRange[0] - 4), ms(u.pdatRange[1] + 4)] },
                                 yaxis: { title: unitWord()[0].toUpperCase() + unitWord().slice(1) }, legend: { orientation: "h", y: -0.3 } });
     }
@@ -391,12 +413,14 @@
     const xs = [];
     for (const s of ["L", "R"]) for (const z of D.zones) if (S.zones.has(z)) xs.push([s, z]);
     if (recs.length) {
-      plot("bar_cultivar", CV.map((c) => ({ type: "bar", name: c, marker: { color: CV_COLORS[c] },
+      plot("bar_cultivar", CV.map((c) => ({ type: "bar", name: c,
+        marker: { color: CV_COLORS[c], pattern: { ...SIDE_PATTERN, shape: xs.map(([s]) => SIDE_PATTERN.shape[s]) } },
         x: xs.map(([s, z]) => `${sideLab(s)}<br><i>${shortZone(z)}</i>`), y: xs.map(([s, z]) => cnt.get(`${s}|${z}|${c}`) || 0) })),
         { barmode: "stack", title: { text: "Recommended cultivar", font: { size: 13 } }, margin: { l: 55, r: 15, t: 35, b: 70 },
           xaxis: { tickfont: { size: 9 } }, yaxis: { title: unitWord()[0].toUpperCase() + unitWord().slice(1) } });
       const weeks = Array.from({ length: u.maxWeek + 1 }, (_, i) => i);
-      plot("bar_week", ["L", "R"].map((s) => ({ type: "bar", name: sideLab(s).replace("<br>", " · "), marker: { color: SIDE_COLORS[s] },
+      plot("bar_week", ["L", "R"].map((s) => ({ type: "bar", name: sideLab(s).replace("<br>", " · "),
+        marker: { color: SIDE_COLORS[s], pattern: { ...SIDE_PATTERN, shape: SIDE_PATTERN.shape[s] } },
         x: weeks, y: weeks.map((w) => recs.filter((r) => u.opt.week[r[s]] === w).length) })),
         { barmode: "group", title: { text: "Recommended planting date", font: { size: 13 } }, margin: { l: 55, r: 15, t: 35, b: 70 },
           xaxis: { title: "Weeks after the first planting date", dtick: 1 },
@@ -473,7 +497,7 @@
     const { u, recs } = V, o = u.opt;
     const head = u.district ? ["Region", "District", "Points"] : ["Region", "Latitude", "Longitude"];
     const cols = head.slice();
-    for (const s of ["L", "R"]) cols.push(`${s} cultivar`, `${s} date`, `${s} mean`, `${s} P10`, `${s} worst-10% mean`, `${s} poor-season chance (%)`);
+    for (const s of ["L", "R"]) cols.push(`${s} cultivar`, relDist(u) ? `${s} date (approx.)` : `${s} date`, `${s} mean`, `${s} P10`, `${s} worst-10% mean`, `${s} poor-season chance (%)`);
     cols.push("Agreement");
     const rows = recs.map((r) => {
       const l = r.loc;
@@ -481,7 +505,7 @@
         : [D.zones[u.locs.zone[l]], +u.locs.lat[l].toFixed(3), +u.locs.lon[l].toFixed(3)];
       for (const s of ["L", "R"]) {
         const i = r[s];
-        row.push(CV[o.cv[i]], fmtD(o.pdat[i]), o.mean[i], o.p10[i], o.es10[i], pct(o.p_shortfall[i]));
+        row.push(CV[o.cv[i]], dateText(u, i), o.mean[i], o.p10[i], o.es10[i], pct(o.p_shortfall[i]));
       }
       row.push(AGREEMENT[r.agreement][0]);
       row.sortDate = { L: o.pdat[r.L], R: o.pdat[r.R] };
@@ -557,23 +581,25 @@
   function updateOutlook() {
     const v = olView(), u = v.u, info = D.info;
     const how = districtMode() ? S.how : AREA_HOWS[0];
-    $("ol-intro").innerHTML = `<p>The rain forecast behind this run (${esc(info.run)}), in plain terms. It comes from the
-      ${info.n_members} forecasts of the season (ensemble members); percentages are the share of those forecasts that show it.
-      The rain is the same for every run that uses the same forecast; it does not depend on the nutrient scenario or the
-      farmer strategy.</p><p>Without a selection, the page shows the regions in view as one area: for each forecast, the
+    $("ol-intro").innerHTML = `<p>The simulations on this page all use the same ${info.n_members} seasonal forecasts
+      (forecast members) issued in ${esc(info.init_long)}, so the rain outlook below is the same whichever farmer strategy is
+      chosen. Percentages are the share of those ${info.n_members} forecasts that show each outcome.</p><p>Without a selection, the page shows the regions in view as one area: for each forecast, the
       ${esc(how || "median")} over all their points, then the chances over the forecasts. Click one of the ${unitWord()} to see
       its own outlook and the planting dates used for it.</p>`;
-    $("ol-dry-note").textContent = `Chance (% of forecasts) of a dry spell (${(D.ol_def.dry_spell || "7 or more days in a row without rain").toLowerCase()}) in each week, after the rains have started.`;
+    $("ol-dry-note").textContent = `Chance (% of forecasts) of a dry spell (${(D.ol_def.dry_spell || "7 or more days in a row without rain").toLowerCase()}) in each week, after the rains have started. ${info.dry_spell_note}`;
+    $("ol-govt-note").classList.toggle("hidden", !info.govt_band);
     const keys = u.site ? olKeys(u) : [];
     // Map coloured by the most likely start date
     const m = getMap("map_ol");
     if (u.site) {
       const locs = keys.filter((l) => u.siteOf[l].length);
       const start = (l) => u.site.start_p50[u.siteOf[l][0]], stop = (l) => u.site.end_p50[u.siteOf[l][0]];
+      const startText = (l) => start(l) == null ? "-" : underway(u.site.p_start_first_week[u.siteOf[l][0]])
+        ? `by ${fmtD(u.weekly.week_start[u.weekOf[l][0]] + 6)} (likely already under way)` : fmtD(start(l));
       const vals = locs.map(start).filter((x) => x != null);
       const pal = scale(PALETTES.start, Math.min(...vals), Math.max(...vals));
       drawUnits(m, u, locs, (l) => start(l) == null ? "#bbbbbb" : pal(start(l)),
-                (l) => hover(u, l, `Rains start ${start(l) == null ? "-" : fmtD(start(l))}, stop ${stop(l) == null ? "-" : fmtD(stop(l))}`));
+                (l) => hover(u, l, `Rains start ${startText(l)}, stop ${stop(l) == null ? "-" : fmtD(stop(l))}`));
       setLegend(m, legendNum("Rains start", pal, (d) => fmtD(Math.round(d))));
     }
     markSelected(m, u, v.l);
@@ -588,12 +614,15 @@
       : `Location near ${u.locs.lat[v.l].toFixed(3)}, ${u.locs.lon[v.l].toFixed(3)} (${D.zones[u.locs.zone[v.l]]})`;
     const s = v.site, w = v.week;
     const searchEnd = w.week_start[0] + 91;
+    const firstWeek = `${pct(s.p_start_first_week)}% of forecasts start them in its first week (by ${fmtD(w.week_start[0] + 6)})`;
     const top = w.week.map((_, i) => i).filter((i) => w.p_dry[i] >= 0.2).sort((a, b) => w.p_dry[b] - w.p_dry[a]).slice(0, 3)
       .sort((a, b) => a - b);
     const items = [
-      `<b>Rains start: </b>most likely around ${fmtD(s.start_p50)}; 50% chance between ${fmtD(s.start_p25)} and ${fmtD(s.start_p75)}.` +
+      `<b>Rains start: </b>` + (underway(s.p_start_first_week)
+        ? `likely already under way when the forecast begins on ${fmtD(w.week_start[0])}: ${firstWeek}.`
+        : `most likely around ${fmtD(s.start_p50)}; 50% chance between ${fmtD(s.start_p25)} and ${fmtD(s.start_p75)}.`) +
         (s.p_no_start >= 0.1 ? ` ${pct(s.p_no_start)}% chance they have not started by ${fmtD(searchEnd)}.` : ""),
-      s.govt_onset_start != null ? `<b>Government onset outlook: </b>${fmtD(s.govt_onset_start)} to ${fmtD(s.govt_onset_end)}.` : null,
+      D.info.govt_band && s.govt_onset_start != null ? `<b>Government onset outlook: </b>${fmtD(s.govt_onset_start)} to ${fmtD(s.govt_onset_end)}.` : null,
       `<b>Rain from ${fmtD(w.week_start[0])} to ${fmtD(s.total_to)}: </b>about ${kg(s.total_p50)} mm; 80% chance between ${kg(s.total_p10)} and ${kg(s.total_p90)} mm.`,
       `<b>Rains stop: </b>` + (s.p_no_end >= 0.5 ? `${pct(s.p_no_end)}% chance the rains are still going on ${fmtD(s.last_day)}.`
         : `most likely around ${fmtD(s.end_p50)}; 50% chance between ${fmtD(s.end_p25)} and ${fmtD(s.end_p75)}.`),
@@ -605,7 +634,7 @@
 
     // Government onset band and, for a selected location, its planting dates
     const shapes = [], ann = [];
-    if (s.govt_onset_start != null) {
+    if (D.info.govt_band && s.govt_onset_start != null) {
       shapes.push({ type: "rect", x0: ms(s.govt_onset_start), x1: ms(s.govt_onset_end + 1), yref: "paper", y0: 0, y1: 1,
                     layer: "below", fillcolor: "rgba(120,120,120,0.18)", line: { width: 0 } });
       ann.push({ x: ms(s.govt_onset_start + (s.govt_onset_end + 1 - s.govt_onset_start) / 2), y: -0.12, yref: "paper",
@@ -619,12 +648,16 @@
     last = Math.min(last, Math.max(...w.week_start) + 9);
     const xaxis = { type: "date", tickformat: "%d %b", dtick: 14 * DAY, tick0: ms(w.week_start[0]),
                     range: [ms(w.week_start[0] - 2), ms(last)] };
+    if (underway(s.p_start_first_week))
+      ann.push({ x: ms(w.week_start[0] + 1.5), y: 1, yref: "paper", xanchor: "left", text: "  first week: rains likely already under way",
+                 showarrow: false, font: { size: 9, color: "#555555" } });
     const lay = (extra) => Object.assign({ xaxis, shapes, annotations: ann, margin: { l: 55, r: 15, t: 30, b: 45 } }, extra);
     const wk = (i) => fmtD(w.week_start[i]);
     const I = w.week.map((_, i) => i);
     plot("ol_startstop", [
       { type: "bar", name: "Rains start", x: I.map((i) => ms(w.week_start[i] + 1.5)), y: I.map((i) => 100 * w.p_start[i]), width: 3 * DAY,
-        marker: { color: OL_COLORS.start }, hoverinfo: "text", text: I.map((i) => `Week of ${wk(i)}: ${pct(w.p_start[i])}% chance the rains start`), textposition: "none" },
+        marker: { color: OL_COLORS.start }, hoverinfo: "text", textposition: "none",
+        text: I.map((i) => `Week of ${wk(i)}: ${pct(w.p_start[i])}% chance the rains start` + (i ? "" : " (or are already under way)")) },
       { type: "bar", name: "Rains stop", x: I.map((i) => ms(w.week_start[i] + 4.5)), y: I.map((i) => 100 * w.p_end[i]), width: 3 * DAY,
         marker: { color: OL_COLORS.stop }, hoverinfo: "text", text: I.map((i) => `Week of ${wk(i)}: ${pct(w.p_end[i])}% chance the rains stop`), textposition: "none" },
     ], lay({ barmode: "overlay", yaxis: { title: "Chance (%)" }, legend: { orientation: "h", y: 1.15 } }));

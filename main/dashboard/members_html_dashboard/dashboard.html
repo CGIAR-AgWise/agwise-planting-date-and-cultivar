@@ -22,8 +22,6 @@
 
 <div class="layout">
 <aside class="sidebar">
-  <div class="run-card" id="run-card"></div>
-
   <div class="side-controls L">
     <div class="side-title"><span class="side-tag L">Left</span> farmer strategy</div>
     <div id="strat-L" class="radio-list"></div>
@@ -82,21 +80,13 @@
     <p>Each location was simulated with the DSSAT crop model once for every member of the seasonal forecast ensemble,
       for each candidate cultivar and planting date. Each option (cultivar x planting date) therefore has a range of
       possible yields, one per forecast member, instead of a single value.</p>
-    <p><b>This run. </b><span id="about-run"></span></p>
-    <p><b>Farmer strategies. </b>Each strategy ranks the options of a location by a different measure:</p>
-    <ul>
-      <li><b>Yield-maximising: </b>highest average yield over members.</li>
-      <li><b>Careful: </b>highest yield in a 1-in-10 bad season, the 10th percentile (P10).</li>
-      <li><b>Expected-shortfall: </b>highest average yield over the worst 10% of members (worst 6 of 51); like P10
-        but using all the bad seasons.</li>
-      <li><b>Safety-first: </b>lowest chance of a poor season, a yield below half of the location's usual best
-        yield; ties go to the higher average.</li>
-    </ul>
-    <p><b>Left and right. </b>Each side of the page has its own farmer strategy (sidebar), so you can see how farmers
-      with different attitudes to risk would choose. Every panel is labelled with its side and strategy; yield colours
+    <p><b>This run: </b><span id="about-run"></span> <span id="about-wet"></span></p>
+    <p><b>Farmer strategies. </b>Farmers weigh a good harvest against the risk of a bad one differently. Each strategy
+      picks the best cultivar and planting date for a location in its own way:</p>
+    <ul id="about-strategies"></ul>
+    <p><b>Left and right. </b>Each side of the page has its own farmer strategy (sidebar), comparing how different
+      attitudes to risk drive choice. Every panel is labelled with its side and strategy; yield colours
       use one scale for both sides.</p>
-    <p><b>Limits. </b>Members give realistic weather sequences but little information on exactly when dry spells will
-      fall, and long dry spells are under-represented, so bad-season risk is understated.</p>
   </details>
 
   <div class="card-row"><div id="card-L" class="side-card L"></div><div id="card-R" class="side-card R"></div></div>
@@ -109,12 +99,13 @@
   <div class="pair"><div><div class="hdr" data-side="L"></div><div class="map" id="map_pd_L"></div></div>
                     <div><div class="hdr" data-side="R"></div><div class="map" id="map_pd_R"></div></div></div>
   <h4>Yield of the recommended option</h4>
-  <div class="filter-note">Each side in its strategy's own measure; same colour scale on both sides.</div>
+  <div class="filter-note">Each side in its strategy's yield measure (the average yield for the safety-first farmer);
+    same colour scale on both sides.</div>
   <div class="pair"><div><div class="hdr" data-side="L"></div><div class="map" id="map_y_L"></div></div>
                     <div><div class="hdr" data-side="R"></div><div class="map" id="map_y_R"></div></div></div>
 
   <h4>Yield distribution by cultivar</h4>
-  <div class="filter-note">One dot per location, for the option shown, in each side's strategy measure.</div>
+  <div class="filter-note">One dot per location, for the option shown, in each side's yield measure.</div>
   <div class="pair"><div><div class="hdr" data-side="L"></div><div class="plot" id="box_L"></div></div>
                     <div><div class="hdr" data-side="R"></div><div class="plot" id="box_R"></div></div></div>
   <h4>Planting dates of the options shown</h4>
@@ -132,6 +123,7 @@
   </div>
 
   <h4>Recommendations by region</h4>
+  <div class="filter-note">Left-side bars are solid, right-side bars are hatched.</div>
   <div class="pair"><div class="plot" id="bar_cultivar"></div><div class="plot" id="bar_week"></div></div>
 
   <h4>Selected location: all options</h4>
@@ -157,8 +149,8 @@
     <div><h4 id="ol-where"></h4><div id="ol-summary"></div></div>
   </div>
   <h4>When do the rains start and stop?</h4>
-  <div class="filter-note">Chance (% of forecasts) that the rains start (green) or stop (yellow) in each week. Grey
-    band: the government onset outlook. With a location selected, dashed lines mark its planting dates.</div>
+  <div class="filter-note">Chance (% of forecasts) that the rains start (green) or stop (yellow) in each week.<span
+    id="ol-govt-note"> Grey band: the government onset outlook.</span> With a location selected, dashed lines mark its planting dates.</div>
   <div class="plot" id="ol_startstop"></div>
   <h4>Rain week by week</h4>
   <div class="filter-note">Bars: the expected rain in each week. Thin lines: the range holding the middle 80% of the
@@ -173,6 +165,7 @@
 </section>
 </main>
 </div>
+<footer class="run-footer" id="run-footer"></footer>
 
 <script>{{LEAFLET_JS}}</script>
 <script>{{PLOTLY_JS}}</script>

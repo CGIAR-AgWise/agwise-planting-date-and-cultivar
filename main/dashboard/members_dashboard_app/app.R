@@ -450,6 +450,8 @@ server <- function(input, output, session) {
   # compare across sides and don't shift as filters change
   domains <- reactive({
     o <- both_opt()
+    # empty while switching country (run selectors not updated yet)
+    req(nrow(o) > 0)
     list(pdat = range(as.numeric(o$PDAT)), yield = range(c(o$mean, o$p10, o$es10), na.rm = TRUE),
          has_mask = !all(o$in_crop_mask))
   })
@@ -867,7 +869,11 @@ server <- function(input, output, session) {
       dplyr::arrange(week)
     items <- list(
       tags$li(tags$b("Rains start: "),
-              sprintf("most likely around %s; 50%% chance between %s and %s.",
+              # searched from the forecast start: mostly in its first week = likely already under way
+              if (isTRUE(mean(s$p_start_first_week %||% NA) >= 0.5))
+                sprintf("likely already under way when the forecast begins on %s: %d%% of forecasts start them in its first week (by %s).",
+                        fmt_d(w$week_start[1]), round(100 * mean(s$p_start_first_week)), fmt_d(as.Date(w$week_start[1]) + 6))
+              else sprintf("most likely around %s; 50%% chance between %s and %s.",
                       fmt_d(med_date(s$start_p50)), fmt_d(med_date(s$start_p25)), fmt_d(med_date(s$start_p75))),
               if (no_start >= 0.1) sprintf(" %d%% chance they have not started by %s.",
                                            round(100 * no_start), fmt_d(search_end))),

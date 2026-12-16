@@ -21,6 +21,7 @@ resolution_km: 10                  # site-grid spacing
 build_dashboard: true              # build the results dashboard
 planting_dates_file: usecases/inputs/MWI/MWI_onset_2026_27_points.csv   # first planting date per point (government onset outlook)
 planting_dates_column: poster_window_start   # column with that date
+planting_dates_provider: the Malawi Department of Climate Change and Meteorological Services   # who set the dates (report text)
 bc_obs_window: season              # QDM calibrated on season months only, not full calendar years
 datasourcing_repo_dir: ~/Alvaro_repos/data_sourcing   # data_sourcing checkout with season QDM and wet threshold; drop once released
 ensemble_members: false            # run DSSAT on the ensemble mean

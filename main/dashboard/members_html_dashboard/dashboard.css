@@ -28,8 +28,7 @@ select { width: 100%; padding: 3px; }
 .slider-box { margin: 6px 0 2px 0; }
 .slider-box input { width: 100%; }
 
-.run-card { background: #eef4f1; border-radius: 4px; padding: 8px 10px; font-size: 0.86em; margin-bottom: 8px; }
-.run-card b { color: #1b4d3e; }
+.run-footer { color: #9aa5a0; font-size: 0.75em; padding: 6px 16px 10px; }
 .side-controls { padding: 4px 0 2px 10px; margin: 10px 0; }
 .side-controls.L { border-left: 5px solid #2a78d6; }
 .side-controls.R { border-left: 5px solid #eb6834; }

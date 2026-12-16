@@ -1,4 +1,5 @@
 name: Malawi maize 2026/27 (government onset dates, Nov 2026 forecast lead 0, season-calibrated QDM, all 51 members, Short and Medium only, soil water starts at wilting point, per-zone wet-day threshold before QDM, soil N and P balances on with no fertilizer)
+run_description: "Yields limited by water, soil nitrogen and soil phosphorus; no fertilizer applied. Planting dates from the government onset outlook, Nov 2026 forecast lead 0, season-calibrated QDM, all 51 members, Short and Medium cultivars, soil water starts at wilting point at initialization (1 month prior to simulations), per-zone wet-day threshold estimated before QDM."   # shown after "This run:" in the reports and dashboards
 country_code: MWI                  # ISO3 code
 country_name: Malawi
 use_case_name: members_nov_govdates_2cult_drystart_wt_soilnp   # output folder name: useCase_<country>_<use_case_name>
@@ -21,6 +22,7 @@ resolution_km: 10                  # site-grid spacing
 build_dashboard: false             # members runs use the members dashboard instead
 planting_dates_file: usecases/inputs/MWI/MWI_onset_2026_27_points.csv   # first planting date per point (government onset outlook)
 planting_dates_column: poster_window_start   # column with that date
+planting_dates_provider: the Malawi Department of Climate Change and Meteorological Services   # who set the dates (report text)
 bc_obs_window: season              # QDM calibrated on season months only, not full calendar years
 datasourcing_repo_dir: ~/Alvaro_repos/data_sourcing   # data_sourcing checkout with season QDM and wet threshold; drop once released
 ensemble_members: true             # run DSSAT on each of the 51 SEAS5 members

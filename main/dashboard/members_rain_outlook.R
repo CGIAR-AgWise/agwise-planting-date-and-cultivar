@@ -10,7 +10,10 @@
 #             week, share with a day in a dry spell (between the start and end
 #             of the rains)
 #   site      per site: start, end (quartiles) and rain total over the weeks
-#             shown (P10 / median / P90)
+#             shown (P10 / median / P90); p_start_first_week: share of members
+#             whose rains start in the forecast's first week. The start is only
+#             searched from the forecast start, so when that share is high the
+#             rains are likely already under way (start quartiles are cut off)
 #   planting  per site and planting date of the run: rain and chance of a dry
 #             spell in the 30 days after planting
 # Rains start: the onset_rules.csv rule (default dccms, dry day < 3 mm, the
@@ -163,7 +166,7 @@ outlook_summary <- function(q) {
     site[[s]] <- data.frame(
       site = s,
       start_p25 = d0 + qd(st, .25) - 1, start_p50 = d0 + qd(st, .5) - 1, start_p75 = d0 + qd(st, .75) - 1,
-      p_no_start = mean(is.na(st)),
+      p_no_start = mean(is.na(st)), p_start_first_week = mean(!is.na(st) & st <= 7),
       end_p25 = d0 + qd(en, .25) - 1, end_p50 = d0 + qd(en, .5) - 1, end_p75 = d0 + qd(en, .75) - 1,
       p_no_end = mean(is.na(en)),
       total_p10 = quantile(tot, .1), total_p50 = median(tot), total_p90 = quantile(tot, .9),

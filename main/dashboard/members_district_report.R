@@ -5,7 +5,7 @@
 #          members dashboard store (build_members_dashboard_store.R, district
 #          tables), typeset with XeLaTeX. No yields are shown, only rankings:
 #            cover, contents
-#            about     run assumptions (from the usecase config), the two
+#            about     simulation setup (from the usecase config), the two
 #                      strategies and how to read a district page
 #            national  maps of the recommended cultivar and planting date of
 #                      the yield-maximising and expected-shortfall strategies,
@@ -27,7 +27,7 @@
 #   --spatial-aggregate-by  median or mean (default: the first one in the store)
 #   --crop-mask district values from the crop-mask points only
 #   --config    usecase config yml (default: found under usecases/ by use_case_name)
-#   --top       options listed per strategy (default: all)
+#   --top       options listed per strategy (default: 12, so the page fits)
 #   --keep-tex  keep the LaTeX source and figures (path printed)
 #   --out       PDF file (default data/usecases/results/reports/<usecase>__<crop>_districts.pdf)
 ###############################################################################
@@ -51,7 +51,7 @@ usecase <- arg("--usecase"); crop <- arg("--crop")
 if (is.null(usecase) || is.null(crop)) stop("--usecase and --crop are required")
 store_dir <- arg("--store", file.path(repo_root, "data", "usecases", "results", "members_dashboard_store"))
 point_set <- if ("--crop-mask" %in% cli) "crop_mask" else "all"
-n_top <- as.integer(arg("--top", NA))
+n_top <- as.integer(arg("--top", 12))
 out_pdf <- arg("--out", file.path(repo_root, "data", "usecases", "results", "reports",
                                   sprintf("%s__%s_districts.pdf", usecase, crop)))
 
@@ -82,6 +82,12 @@ districts <- sf::st_read(file.path(district_dir, "boundaries", paste0(iso3, "_AD
 STRATEGIES <- c(yield_max = "Yield-maximising", expected_shortfall = "Expected-shortfall")
 STRATEGY_NOTE <- c(yield_max = "best average over the forecasts",
                    expected_shortfall = "best average over the worst 10% of forecasts")
+# Each strategy as on the dashboard: one plain phrase, then simple statistical terms
+STRATEGY_TEXT <- c(
+  yield_max = paste("aims for the biggest harvest on average. In statistical terms: the option with the highest",
+                    "average (mean) yield over the %2$d forecasts."),
+  expected_shortfall = paste("aims for the best harvest across the worst years. In statistical terms: the option with",
+                             "the highest average yield over the worst 10%% of the forecasts (the worst %1$d of %2$d)."))
 CANONICAL_CULTIVAR_ORDER <- c("Short", "Medium", "AVERAGE", "Long", "Longer")
 cultivars <- {
   p <- unique(opts$Cultivar)
@@ -94,44 +100,30 @@ CULTIVAR_COLORS <- setNames(pal(cultivars), cultivars)
 OL_COLORS <- c(start = "#1baf7a", stop = "#eda100", rain = "#2a78d6", dry = "#eb6834")
 fmt_d <- function(d) sub("^0", "", format(as.Date(d), "%d %b"))
 
-# Usecase config: the run assumptions on page 1 come from it
-find_config <- function() {
-  if (!is.null(arg("--config"))) return(yaml::read_yaml(arg("--config")))
-  fs <- list.files(file.path(repo_root, "usecases"), "\\.ya?ml$", recursive = TRUE, full.names = TRUE)
-  fs <- fs[!grepl("ipynb_checkpoints|legacy", fs)]
-  for (f in fs[order(!grepl("/configs/", fs))]) {
-    y <- tryCatch(yaml::read_yaml(f), error = function(e) NULL)
-    if (is.list(y) && identical(paste0("useCase_", y$country_name, "_", y$use_case_name), usecase) &&
-        identical(tolower(y$crop %||% ""), tolower(crop))) return(y)
-  }
-  warning("No config found for ", usecase, " under usecases/; assumptions taken from the store metadata")
-  NULL
-}
-cfg <- find_config()
-usecase_name <- cfg$use_case_name %||% sub("^useCase_[^_]+_", "", usecase)
-scenario <- if (!is.null(cfg)) {
-  fert <- isTRUE(cfg$fert_grid_search) || length(cfg$fert_N_rates)
-  lim <- c("Water", if (isTRUE(cfg$simulate_N) || fert) "nitrogen", if (isTRUE(cfg$simulate_P)) "phosphorus")
-  sprintf("%s limited scenario%s", sub(", ([a-z]+)$", " and \\1", paste(lim, collapse = ", ")),
-          if (fert) ", several fertilizer rates compared" else if (length(lim) > 1) ", no fertilizer" else "")
-} else meta$nitrogen %||% "Water limited scenario"
+# Usecase config: the simulation setup on page 1 come from it (see run_text.R)
+source(file.path(script_dir, "run_text.R"))
+cfg <- find_usecase_config(repo_root, usecase, crop, arg("--config"))
 init_month <- {
   m <- (cfg$season_start_month %||% meta$forecast$season_start_month) - (cfg$lead_months %||% meta$forecast$lead_months %||% 0)
   y <- cfg$season_year %||% meta$forecast$season_year
   as.Date(sprintf("%d-%02d-01", y + (m - 1) %/% 12, (m - 1) %% 12 + 1))
 }
 n_dates <- meta$planting_dates$n_dates %||% max(tapply(opts$PDAT, opts$district, function(x) length(unique(x))))
+rel_weeks <- weeks_after_onset(meta)
+date_word <- "planting date"
 assumptions <- c(
-  scenario,
-  sprintf("Forecast of %s", format(init_month, "%B %Y")),
-  if (isFALSE(cfg$ensemble_members)) "Simulations from the average of the forecast members"
-  else sprintf("Simulations from %d forecast members", meta$forecast$n_members),
   sprintf("Cultivars: %s", paste(cultivars, collapse = ", ")),
   sprintf("%d planting dates per location, one week apart%s", n_dates,
-          if (!is.null(cfg$planting_dates_file)) ", from a start date set for each location" else ""),
+          if (!is.null(cfg$planting_dates_file))
+            paste0(", from a start date set for each district",
+                   if (!is.null(cfg$planting_dates_provider)) paste(" obtained from", cfg$planting_dates_provider) else "")
+          else if (!is.null(cfg)) ", from a start date set for each location estimated from rainfall data" else ""),
+  if (rel_weeks) paste("The rains start on different dates within a district, so its locations are compared by",
+                       "planting week (first, second, ... date at each location); district dates are approximate:",
+                       "the median of the locations' dates for that week"),
   switch(as.character(cfg$index_soilwat %||% meta$initial_soil_water_index %||% ""),
          "0" = "Soil starts dry", "1" = "Soil starts at full water capacity", NULL),
-  sprintf("District result: the %s over the district's %s", how,
+  sprintf("District result: the %s over the district's %s for each forecast, then ranked over the forecasts", how,
           if (point_set == "crop_mask") "cropland locations" else "locations"),
   sprintf("Yield-maximising strategy: %s", STRATEGY_NOTE[["yield_max"]]),
   sprintf("Expected-shortfall strategy: %s", STRATEGY_NOTE[["expected_shortfall"]])
@@ -156,11 +148,13 @@ best <- opts %>%
   tidyr::pivot_longer(c(rank_yield_max, rank_expected_shortfall), names_to = "strategy", values_to = "rank") %>%
   filter(rank == 1) %>%
   mutate(strategy = sub("^rank_", "", strategy), PDAT = as.Date(PDAT))
-date_levels <- fmt_d(sort(unique(best$PDAT)))  # same colours on both maps
+# same colours on both maps
+date_key <- function(g) fmt_d(g$PDAT)
+date_levels <- fmt_d(sort(unique(best$PDAT)))
 no_pts <- function(x) ifelse(is.na(x), "No locations", x)
 summary_map <- function(id, what) {
   g <- left_join(districts, best[best$strategy == id, ], by = "district")
-  fill <- if (what == "cultivar") factor(g$Cultivar, cultivars) else factor(ifelse(is.na(g$PDAT), NA, fmt_d(g$PDAT)), date_levels)
+  fill <- if (what == "cultivar") factor(g$Cultivar, cultivars) else factor(ifelse(is.na(g$PDAT), NA, date_key(g)), date_levels)
   p <- ggplot(g) + geom_sf(aes(fill = fill), colour = "white", linewidth = 0.2, show.legend = TRUE) +
     labs(title = sprintf("%s\nstrategy", STRATEGIES[[id]]), fill = NULL) +
     theme_void(base_size = 8, base_family = FONT_UI) +
@@ -180,7 +174,7 @@ week_range <- function(w, s, pd) {
 }
 season_marks <- function(s, pd) {
   l <- list()
-  if (!is.na(s$govt_onset_start %||% NA))
+  if (govt_band_relevant(cfg) && !is.na(s$govt_onset_start %||% NA))
     l <- c(l, list(annotate("rect", xmin = as.Date(s$govt_onset_start), xmax = as.Date(s$govt_onset_end) + 1,
                             ymin = -Inf, ymax = Inf, fill = "grey60", alpha = 0.25)))
   if (length(pd)) l <- c(l, list(geom_vline(xintercept = pd, linetype = "dashed", colour = "grey35", linewidth = 0.3)))
@@ -211,11 +205,11 @@ season_figure <- function(w, s, p, pd) {
     pl <- p %>% mutate(x = factor(fmt_d(PDAT), fmt_d(PDAT)))
     a <- ggplot(pl, aes(x, rain30_p50)) + geom_col(fill = OL_COLORS[["rain"]], width = 0.7) +
       geom_errorbar(aes(ymin = rain30_p10, ymax = rain30_p90), width = 0, colour = "grey45", linewidth = 0.3) +
-      labs(title = "The first 4 weeks after each planting date", subtitle = "Rain (median, lines: 80% range)",
-           x = "Planting date", y = "Rain (mm)")
+      labs(title = sprintf("The first 4 weeks after each %s", date_word), subtitle = "Rain (median, lines: 80% range)",
+           x = sub("^p", "P", date_word), y = "Rain (mm)")
     b <- ggplot(pl, aes(x, 100 * p_dry30)) + geom_col(fill = OL_COLORS[["dry"]], width = 0.7) +
       scale_y_continuous(limits = c(0, 100)) +
-      labs(title = " ", subtitle = "Chance of a dry spell", x = "Planting date", y = "Chance (%)")
+      labs(title = " ", subtitle = "Chance of a dry spell", x = sub("^p", "P", date_word), y = "Chance (%)")
     (a | b) & theme(axis.text.x = element_text(angle = 45, hjust = 1))
   } else plot_spacer()
   (p_ss | p_rain) / (p_dry | wrap_elements(full = p4))
@@ -230,8 +224,9 @@ tex <- function(x) {
 }
 tex_table <- function(df, spec, stretch = 1.2) {
   head <- paste(sprintf("\\textbf{%s}", tex(names(df))), collapse = " & ")
-  rows <- apply(df, 1, function(r) paste(tex(r), collapse = " & "))
-  c(sprintf("{\\uifont\\small\\renewcommand{\\arraystretch}{%s}\\rowcolors{2}{soft}{white}\\begin{tabular}{%s}", stretch, spec), "\\toprule", paste(head, "\\\\"), "\\midrule",
+  rows <- apply(df, 1, function(r) paste(tex(trimws(r)), collapse = " & "))
+  c(sprintf("{\\uifont\\small\\renewcommand{\\arraystretch}{%s}\\rowcolors{2}{soft}{white}\\begin{tabular}{%s}",
+            stretch, spec), "\\toprule", paste(head, "\\\\"), "\\midrule",
     paste(rows, "\\\\"), "\\bottomrule", "\\end{tabular}}")
 }
 # fontspec options with the font files R sees: xelatex's fontconfig may not search them
@@ -243,7 +238,8 @@ fontspec_files <- function(family) {
   sprintf("{%s}[Path=%s/, BoldFont=%s, ItalicFont=%s, BoldItalicFont=%s]",
           basename(files[1]), dirname(files[1]), basename(files[2]), basename(files[3]), basename(files[4]))
 }
-option <- function(cv, pd) sprintf("%s, %s", cv, fmt_d(pd))
+# Onset-based runs: a district date is the median of its locations' dates for that planting week
+option <- function(cv, pd, wk = NULL) sprintf("%s, %s", cv, fmt_d(pd))
 
 ### Region order (north to south) and district order within regions
 dist_info <- opts %>% group_by(district) %>%
@@ -257,42 +253,59 @@ invisible(save_fig(cover_map, "cover_map.pdf", 100, 130))
 invisible(save_fig(map_row("cultivar"), "map_cultivar.pdf", 170, 105))
 invisible(save_fig(map_row("date"), "map_date.pdf", 170, 105))
 
+# Longer rankings (more cultivars or dates than 2 x 6) get tighter rows and a
+# shorter figure so each district still fits on one page
+n_rows <- max(min(n_top, max(table(opts$district)), na.rm = TRUE), n_dates)
+row_stretch <- if (n_rows > 12) 1.0 else 1.1
+row_mm <- function(stretch) 4.27 * stretch / 1.1   # \small row at that \arraystretch
+season_h <- if (n_rows > 12) 104 - (n_rows * row_mm(row_stretch) - 12 * row_mm(1.1)) - 2 else 104
+
 district_tex <- function(i) {
   dn <- dist_info$district[i]
   o <- opts[opts$district == dn, ] %>% mutate(PDAT = as.Date(PDAT))
   w <- weekly[weekly$district == dn, ] %>% mutate(week_start = as.Date(week_start), mid = week_start + 3)
   s <- site[site$district == dn, ]
-  p <- planting[planting$district == dn, ] %>% mutate(PDAT = as.Date(PDAT)) %>% arrange(PDAT)
-  pd <- sort(unique(o$PDAT))
+  wk <- distinct(o, week, PDAT, PDAT_min, PDAT_max) %>% arrange(week)
+  p <- planting[planting$district == dn, ] %>% mutate(PDAT = as.Date(PDAT)) %>%
+    inner_join(select(wk, week, PDAT), by = "PDAT") %>% arrange(week)
+  pd <- wk$PDAT
   message("  ", dn)
-  fig <- save_fig(season_figure(w, s, p, pd), sprintf("season_%03d.pdf", i), 170, 104)
+  fig <- save_fig(season_figure(w, s, p, pd), sprintf("season_%03d.pdf", i), 170, season_h)
 
   n_rank <- min(n_top, nrow(o), na.rm = TRUE)
   ranked <- lapply(names(STRATEGIES), function(id) {
     x <- o[order(o[[paste0("rank_", id)]]), ][seq_len(n_rank), ]
-    option(x$Cultivar, x$PDAT)
+    option(x$Cultivar, x$PDAT, x$week)
   })
   tab_rank <- data.frame(Rank = seq_len(n_rank), ranked[[1]], ranked[[2]], check.names = FALSE)
   names(tab_rank)[2:3] <- STRATEGIES
   by_date <- lapply(names(STRATEGIES), function(id) {
     r <- paste0("rank_", id)
-    vapply(pd, function(d) { x <- o[o$PDAT == d, ]; x$Cultivar[which.min(x[[r]])] }, "")
+    vapply(wk$week, function(k) { x <- o[o$week == k, ]; x$Cultivar[which.min(x[[r]])] }, "")
   })
-  tab_date <- data.frame(`Planting date` = fmt_d(pd), by_date[[1]], by_date[[2]], check.names = FALSE)
-  names(tab_date)[2:3] <- STRATEGIES
-  top <- vapply(names(STRATEGIES), function(id) tex(ranked[[match(id, names(STRATEGIES))]][1]), "")
-  onset <- if (nrow(s) && !is.na(s$govt_onset_start %||% NA))
+  tab_date <- data.frame(fmt_d(pd), by_date[[1]], by_date[[2]], check.names = FALSE)
+  names(tab_date) <- c(sub("^p", "P", date_word), STRATEGIES)
+  top <- vapply(names(STRATEGIES), function(id) {
+    x <- o[o[[paste0("rank_", id)]] == 1, ][1, ]; tex(option(x$Cultivar, x$PDAT, x$week)) }, "")
+  # rains start searched from the forecast start: mostly in its first week = likely already under way
+  underway <- if (nrow(s) && isTRUE(s$p_start_first_week[1] >= 0.5))
+    sprintf(" Rains start: %d\\%% of forecasts start them in the forecast's first week (by %s), so they are likely already under way when it begins.",
+            round(100 * s$p_start_first_week[1]), fmt_d(min(as.Date(w$week_start)) + 6)) else ""
+  onset <- if (govt_band_relevant(cfg) && nrow(s) && !is.na(s$govt_onset_start %||% NA))
     sprintf(" Grey band: government onset outlook (%s to %s).", fmt_d(s$govt_onset_start), fmt_d(s$govt_onset_end)) else ""
 
   c(sprintf("\\districtpage{%s}{%s}{%d %s}", tex(dn), tex(as.character(dist_info$region[i])), dist_info$n_points[i],
             if (point_set == "crop_mask") "cropland locations" else "locations"),
     sprintf("\\keybox{%s}{%s}{%s}{%s}", STRATEGIES[[1]], top[[1]], STRATEGIES[[2]], top[[2]]),
-    "\\begin{minipage}[t]{0.49\\textwidth}", "\\tabletitle{Ranking of cultivar and planting date}{1 = best}",
-    tex_table(tab_rank, "@{}rll@{}", 1.1), "\\end{minipage}\\hfill",
-    "\\begin{minipage}[t]{0.49\\textwidth}", "\\tabletitle{Best cultivar for each planting date}{If planting on that date}",
-    tex_table(tab_date, "@{}lll@{}", 1.1), "\\end{minipage}",
+    "\\begin{minipage}[t]{0.49\\textwidth}", sprintf("\\tabletitle{Ranking of cultivar and %s}{1 = best%s}", date_word,
+      if (n_rank < nrow(o)) sprintf("; top %d of %d", n_rank, nrow(o)) else ""),
+    tex_table(tab_rank, "@{}rll@{}", row_stretch), "\\end{minipage}\\hfill",
+    "\\begin{minipage}[t]{0.49\\textwidth}", sprintf("\\tabletitle{Best cultivar for each planting date}{%s}",
+            if (rel_weeks) "Approximate date - district median" else ""),
+    tex_table(tab_date, "@{}lll@{}", row_stretch), "\\end{minipage}",
     "", "\\vspace{3mm}\\noindent\\includegraphics[width=\\textwidth]{", fig, "}",
-    sprintf("\\figurenote{Dashed lines: the planting dates simulated.%s Chances are the share of the forecasts.}", onset),
+    sprintf("\\figurenote{Dashed lines: %s.%s Chances are the share of the forecasts.}",
+            if (rel_weeks) "the planting dates simulated (district medians)" else "the planting dates simulated", paste0(onset, underway)),
     "")
 }
 
@@ -302,8 +315,8 @@ season_label <- format(as.Date(sprintf("%d-%02d-01", cfg$season_year %||% meta$f
 title <- "Planting date and cultivar advice"
 subtitle <- sprintf("%s \\textbullet{} %s", tex(country), tex(crop))
 summary_tab <- dist_info %>% rowwise() %>% mutate(
-  ym = { x <- best[best$district == district & best$strategy == "yield_max", ]; option(x$Cultivar, x$PDAT) },
-  es = { x <- best[best$district == district & best$strategy == "expected_shortfall", ]; option(x$Cultivar, x$PDAT) }) %>%
+  ym = { x <- best[best$district == district & best$strategy == "yield_max", ]; option(x$Cultivar, x$PDAT, x$week) },
+  es = { x <- best[best$district == district & best$strategy == "expected_shortfall", ]; option(x$Cultivar, x$PDAT, x$week) }) %>%
   ungroup() %>% transmute(District = district, Region = as.character(region), ym, es)
 names(summary_tab)[3:4] <- STRATEGIES
 items <- function(x) c("\\begin{itemize}", paste("\\item", x), "\\end{itemize}")
@@ -350,35 +363,36 @@ cover <- c(r"(\begin{titlepage}\thispagestyle{empty})",
           title, subtitle, season_label, format(init_month, "%B %Y")),
   r"(\node[anchor=north] at ([yshift=-132mm]current page.north) {\includegraphics[height=115mm]{cover_map.pdf}};)",
   sprintf(r"(\node[anchor=south west,text width=150mm,align=left] at ([xshift=22mm,yshift=18mm]current page.south west)
-  {\uifont\small\color{gray}Recommendations by district from crop simulations with %s.\\ Prepared %s\\[2mm]\footnotesize usecasename: %s};)",
+  {\uifont\small\color{gray}Recommendations by district from crop simulations with %s.\\ Prepared %s};)",
           if (isFALSE(cfg$ensemble_members)) "the average seasonal forecast" else sprintf("%d seasonal forecasts", meta$forecast$n_members),
-          format(Sys.Date(), "%d %B %Y"), tex(usecase_name)),
+          format(Sys.Date(), "%d %B %Y")),
   r"(\end{tikzpicture}\end{titlepage})")
 
 about <- c(r"(\mysection{About this report})",
-  sprintf("This report gives, for each district of %s, the %s cultivar and planting date expected to do best this season. It is based on computer simulations of the crop at every location in the district, run with each seasonal weather forecast. Yields are not shown: the options are only ranked.",
+  sprintf("This report gives, for each district of %s, the %s cultivar and planting date expected to do best this season. It is based on computer simulations of the crop at every location in the district, run with each seasonal weather forecast.",
           tex(country), tex(tolower(crop))),
-  r"(\subsection{Assumptions})", items(tex(head(assumptions, -2))),
+  "", sprintf("\\textbf{This run:} %s", tex(run_description(cfg, meta))),
+  r"(\subsection{Simulation setup})", items(tex(head(assumptions, -2))),
   r"(\subsection{Two farmer strategies})",
   "Every option (a cultivar planted on a given date) is ranked for two kinds of farmer:",
-  items(c(sprintf("\\textbf{%s}: %s. Suited to farmers who can accept some risk to aim for the best harvest.",
-                  STRATEGIES[[1]], tex(STRATEGY_NOTE[["yield_max"]])),
-          sprintf("\\textbf{%s}: %s, that is, the poorest seasons. Suited to farmers who most need to avoid a bad harvest.",
-                  STRATEGIES[[2]], tex(STRATEGY_NOTE[["expected_shortfall"]])))),
+  items(vapply(names(STRATEGIES), function(id) sprintf("\\textbf{%s}: %s", STRATEGIES[[id]],
+    tex(sprintf(STRATEGY_TEXT[[id]], as.integer(ceiling(0.1 * meta$forecast$n_members)), as.integer(meta$forecast$n_members)))), "")),
   r"(\subsection{Reading a district page})",
   items(c("\\textbf{Top box}: the best option for each strategy.",
-          "\\textbf{Ranking}: every cultivar and planting date, best first.",
+          if (n_top < max(table(opts$district)))
+            sprintf("\\textbf{Ranking}: the %d best cultivar and %s options, best first.", n_top, date_word)
+          else sprintf("\\textbf{Ranking}: every cultivar and %s, best first.", date_word),
           "\\textbf{Best cultivar for each planting date}: the cultivar to choose if planting has to happen on a given date.",
           "\\textbf{When do the rains start and stop?}: the chance that the rains start, or stop, in each week.",
           "\\textbf{Rain week by week}: the expected rain in each week; the thin lines show the range of 8 in 10 forecasts.",
-          sprintf("\\textbf{Chance of a dry spell}: the chance of a dry spell (%s) in each week.", tex(tolower(ol_def$dry_spell %||% "dry spell"))),
-          "\\textbf{The first 4 weeks after each planting date}: rain and dry-spell chance right after planting, when the crop is most fragile.")),
-  sprintf("\\vfill{\\uifont\\footnotesize\\color{gray}Reference: usecasename: %s. District results are the %s over the district's %s for each forecast, then ranked over the forecasts.}",
-          tex(usecase_name), how, if (point_set == "crop_mask") "cropland locations" else "locations"))
+          sprintf("\\textbf{Chance of a dry spell}: the chance of a dry spell (%s) in each week. %s", tex(tolower(ol_def$dry_spell %||% "dry spell")),
+                  tex(dry_spell_threshold_note(meta))),
+          sprintf("\\textbf{The first 4 weeks after each %s}: rain and dry-spell chance right after planting, when the crop is most fragile.", date_word))),
+  "")
 
 national <- c(r"(\mysection{National summary})",
   r"(\subsection{Recommended cultivar})", r"(\includegraphics[width=\textwidth]{map_cultivar.pdf})",
-  r"(\subsection{Recommended planting date})", r"(\includegraphics[width=\textwidth]{map_date.pdf})",
+  sprintf("\\subsection{Recommended %s}", date_word), r"(\includegraphics[width=\textwidth]{map_date.pdf})",
   r"(\clearpage\subsection{Best option by district})", "{\\centering",
   tex_table(summary_tab, "@{}llll@{}"), "\\par}")
 

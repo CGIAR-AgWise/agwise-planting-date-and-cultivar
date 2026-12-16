@@ -17,6 +17,7 @@
 #   --country   only needed if the usecase is in the store for several countries
 #   --store     store folder (default data/usecases/results/members_dashboard_store)
 #   --out       HTML file (default data/usecases/results/dashboards/<usecase>__<crop>_members.html)
+#   --config    usecase config (default: found under usecases/ by usecase name and crop)
 ###############################################################################
 
 suppressPackageStartupMessages(library(dplyr))
@@ -67,6 +68,12 @@ zones <- sort(unique(opts$zone))
 day <- function(d) as.integer(as.Date(d))
 
 ### One unit set (points, or districts of a spatial aggregate x point set), as columns
+# Countries without a government onset outlook have no such columns
+no_govt_as_na <- function(x) {
+  for (k in c("govt_onset_start", "govt_onset_end")) if (!k %in% names(x)) x[[k]] <- as.Date(NA)
+  x
+}
+
 unit_data <- function(root, district = FALSE) {
   o <- read_table(file.path(root, "options"))
   if (is.null(o) || !nrow(o)) return(NULL)
@@ -95,9 +102,11 @@ unit_data <- function(root, district = FALSE) {
   site <- read_table(file.path(root, "outlook_site"))
   if (!is.null(site) && nrow(site)) {
     site <- site %>% mutate(loc = match(key(.), lk) - 1L) %>% filter(!is.na(loc))
+    site <- no_govt_as_na(site)
     out$site <- c(list(loc = site$loc), lapply(site[, c("start_p25", "start_p50", "start_p75", "end_p25", "end_p50",
                                                         "end_p75", "total_to", "last_day", "govt_onset_start",
                                                         "govt_onset_end")], day),
+                 list(p_start_first_week = site$p_start_first_week),
                   lapply(site[, c("p_no_start", "p_no_end")], r3), lapply(site[, c("total_p10", "total_p50", "total_p90")], round))
     w <- read_table(file.path(root, "outlook_weekly")) %>% mutate(loc = match(key(.), lk) - 1L) %>%
       filter(!is.na(loc)) %>% arrange(loc, week)
@@ -111,6 +120,7 @@ unit_data <- function(root, district = FALSE) {
   }
   out
 }
+
 
 units <- list(points = unit_data(store_dir))
 district_dir <- file.path(store_dir, "districts")
@@ -128,10 +138,10 @@ for (h in c("median", "mean")) for (set in c("all", "crop_mask")) {
   w <- read_table(file.path(store_dir, "areas", h, set, "outlook_area_weekly"))
   if (is.null(s) || !nrow(s)) next
   areas[[paste(h, set, sep = "/")]] <- setNames(lapply(s$area, function(a) {
-    si <- s[s$area == a, ]; wi <- w[w$area == a, ] %>% arrange(week)
+    si <- no_govt_as_na(s[s$area == a, ]); wi <- w[w$area == a, ] %>% arrange(week)
     list(site = c(lapply(si[, c("start_p25", "start_p50", "start_p75", "end_p25", "end_p50", "end_p75", "total_to",
                                 "last_day", "govt_onset_start", "govt_onset_end")], day),
-                  as.list(si[, c("p_no_start", "p_no_end", "total_p10", "total_p50", "total_p90", "n_points")])),
+                  as.list(si[, c("p_no_start", "p_start_first_week", "p_no_end", "total_p10", "total_p50", "total_p90", "n_points")])),
          weekly = list(week = wi$week, week_start = day(wi$week_start), rain_p10 = wi$rain_p10, rain_p50 = wi$rain_p50,
                        rain_p90 = wi$rain_p90, p_start = wi$p_start, p_end = wi$p_end, p_dry = wi$p_dry))
   }), s$area)
@@ -164,29 +174,22 @@ geo <- list(
   outline = geojson(outline, 0.01),
   districts = if (file.exists(district_f)) geojson(sf::st_read(district_f, quiet = TRUE)["district"], 0.005))
 
-### Run description (same wording as the Shiny app's run card)
-scenario <- {
-  n <- meta$nitrogen %||% "water-limited (nitrogen not limiting)"
-  if (grepl("fertilizer treatments", n)) "Fertilizer treatments" else if (grepl("soil P", n)) "Soil N + P"
-  else if (grepl("soil N", n)) "Soil N" else "Water-limited"
-}
-SCENARIO_NOTE <- c(
-  "Water-limited" = "water-limited yields: nitrogen and phosphorus not limiting, no fertilizer simulated",
-  "Soil N" = "yields limited by water and soil nitrogen; no fertilizer applied",
-  "Soil N + P" = "yields limited by water, soil nitrogen and soil phosphorus; no fertilizer applied",
-  "Fertilizer treatments" = "yields with the run's fertilizer treatments")
-wt <- if (is.list(meta$forecast$wet_threshold))
-  paste0(names(meta$forecast$wet_threshold), " ", unlist(meta$forecast$wet_threshold), " mm", collapse = ", ") else "none"
+### Run description: from the usecase config (see run_text.R)
+source(file.path(script_dir, "run_text.R"))
+cfg <- find_usecase_config(repo_root, usecase, crop, arg("--config"))
 init_m <- meta$forecast$season_start_month - (meta$forecast$lead_months %||% 0)
+init_y <- meta$forecast$season_year + (init_m - 1) %/% 12
+init_m <- (init_m - 1) %% 12 + 1
 info <- list(
-  country = country, crop = crop, usecase = usecase, run = sub("^useCase_[^_]+_", "", usecase),
-  description = meta$description %||% "", scenario = scenario, scenario_note = SCENARIO_NOTE[[scenario]],
+  country = country, crop = crop, usecase = usecase, run = cfg$use_case_name %||% sub("^useCase_[^_]+_", "", usecase),
+  run_description = run_description(cfg, meta), yields = yields_limited_by(cfg, meta),
   n_members = meta$forecast$n_members,
-  init = sprintf("%s %d", month.abb[(init_m - 1) %% 12 + 1], meta$forecast$season_year + (init_m - 1) %/% 12),
+  init = sprintf("%s %d", month.abb[init_m], init_y), init_long = sprintf("%s %d", month.name[init_m], init_y),
   lead = meta$forecast$lead_months %||% NA, pd_source = meta$planting_dates$source %||% "",
   pd_n = meta$planting_dates$n_dates %||% NA, pd_spacing = meta$planting_dates$spacing_days %||% NA,
   cultivars = paste(vapply(meta$cultivars$cul_line, function(l) strsplit(trimws(l), "\\s+")[[1]][2], ""), collapse = ", "),
-  soil_water = meta$initial_soil_water_index %||% NA, wet_threshold = wt,
+  soil_water = meta$initial_soil_water_index %||% NA, wet_threshold = wet_threshold_range(meta) %||% "none",
+  wet_sentence = wet_threshold_sentence(meta), rel_weeks = weeks_after_onset(meta), dry_spell_note = dry_spell_threshold_note(meta), govt_band = govt_band_relevant(cfg),
   built = format(Sys.Date(), "%d %B %Y"))
 
 payload <- list(info = info, zones = zones, cultivars = cultivars,

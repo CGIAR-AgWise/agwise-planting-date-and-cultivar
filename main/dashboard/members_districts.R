@@ -11,9 +11,13 @@
 #
 # Districts are geoBoundaries ADM2 (the agwise-data boundaries cache); points
 # outside every polygon take the district of the nearest point inside one.
-# A district's options are keyed by cultivar and planting week; its planting
-# date is the median of its points' dates (warned when they differ). Each district is stored as a
-# pseudo-point at a point inside its polygon, plus district and n_points.
+# A district's options are keyed by cultivar and planting week (week k = k
+# weeks after each point's first planting date). Its date for week k is the
+# median of its points' week-k dates, computed once per district and week
+# (district_week_dates), with the earliest and latest kept as PDAT_min /
+# PDAT_max: onset-based runs start each point on its own date. Each district
+# is stored as a pseudo-point at a point inside its polygon, plus district and
+# n_points.
 ###############################################################################
 
 ### geoBoundaries ADM2 of a country, from the agwise-data cache or downloaded into it
@@ -63,21 +67,28 @@ district_lookup <- function(options, districts) {
   dplyr::left_join(pts, zone_of, by = "district")
 }
 
+### One date per district and planting week, from the points' dates (not per
+### member or cultivar, so a missing run can't move it)
+district_week_dates <- function(options, pd) {
+  dplyr::distinct(options, XLAT, LONG, week, PDAT) %>%
+    dplyr::inner_join(dplyr::select(pd, XLAT, LONG, district), by = c("XLAT", "LONG")) %>%
+    dplyr::mutate(PDAT = as.Date(PDAT)) %>%
+    dplyr::group_by(district, week) %>%
+    dplyr::summarise(PDAT_min = min(PDAT), PDAT_max = max(PDAT),
+                     PDAT = as.Date(round(stats::median(as.numeric(PDAT)))), .groups = "drop")
+}
+
 ### Yield tables of the districts for one point set (pd: lookup rows to use)
 district_yield_tables <- function(member_yields, options, pd, anchors, how) {
-  pdat <- dplyr::distinct(options, XLAT, LONG, Cultivar, week, PDAT)
+  wd <- district_week_dates(options, pd)
   y <- member_yields %>%
-    dplyr::inner_join(dplyr::select(pd, XLAT, LONG, district, d_zone), by = c("XLAT", "LONG")) %>%
-    dplyr::inner_join(pdat, by = c("XLAT", "LONG", "Cultivar", "week"))
-  n_dates <- y %>% dplyr::distinct(district, Cultivar, week, PDAT) %>% dplyr::count(district, Cultivar, week)
-  if (any(n_dates$n > 1))
-    warning(sprintf("%d district x option(s) span several planting dates; using their median date",
-                    sum(n_dates$n > 1)))
+    dplyr::semi_join(options, by = c("XLAT", "LONG", "Cultivar", "week")) %>%
+    dplyr::inner_join(dplyr::select(pd, XLAT, LONG, district, d_zone), by = c("XLAT", "LONG"))
   agg <- y %>%
     dplyr::group_by(d_zone, district, Cultivar, week, member) %>%
     dplyr::summarise(HWAH = spatial_value(HWAH, how), unfinished = spatial_yesno(!matured, how),
-                     PDAT = as.Date(stats::median(as.numeric(as.Date(PDAT)))),
                      n_points = dplyr::n(), .groups = "drop") %>%
+    dplyr::inner_join(dplyr::select(wd, district, week, PDAT), by = c("district", "week")) %>%
     dplyr::rename(zone = d_zone) %>%
     dplyr::inner_join(anchors, by = "district") %>%
     dplyr::mutate(TRNO = week + 1L)
@@ -89,7 +100,8 @@ district_yield_tables <- function(member_yields, options, pd, anchors, how) {
     rank_member_options() %>%
     dplyr::mutate(PDAT = as.Date(PDAT)) %>%
     dplyr::left_join(keys, by = c("zone", "XLAT", "LONG")) %>%
-    dplyr::left_join(n_pts, by = "district")
+    dplyr::left_join(n_pts, by = "district") %>%
+    dplyr::left_join(dplyr::select(wd, district, week, PDAT_min, PDAT_max), by = c("district", "week"))
   recs <- member_recommendations(options_d) %>%
     dplyr::left_join(keys, by = c("zone", "XLAT", "LONG")) %>%
     dplyr::left_join(n_pts, by = "district")
@@ -112,6 +124,7 @@ district_outlook_tables <- function(ex, tabs, options, pd, anchors, how) {
     dplyr::left_join(dplyr::count(pd, district, name = "n_points"), by = "district")
   join <- function(d) { d <- merge(unit, d, by = "site"); d$site <- NULL; d }
 
+  wd <- district_week_dates(options, pd)
   pdates <- options %>%
     dplyr::distinct(XLAT, LONG, week, PDAT) %>%
     dplyr::inner_join(dplyr::select(pd, XLAT, LONG, site, district), by = c("XLAT", "LONG")) %>%
@@ -121,9 +134,9 @@ district_outlook_tables <- function(ex, tabs, options, pd, anchors, how) {
                       relationship = "many-to-many")
   pq_d <- pq %>%
     dplyr::group_by(district, week, member) %>%
-    dplyr::summarise(PDAT = as.Date(stats::median(as.numeric(PDAT))),
-                     rain30 = spatial_value(rain30, how), dry30 = spatial_yesno(dry30, how),
+    dplyr::summarise(rain30 = spatial_value(rain30, how), dry30 = spatial_yesno(dry30, how),
                      days_covered = min(days_covered), .groups = "drop") %>%
+    dplyr::inner_join(dplyr::select(wd, district, week, PDAT), by = c("district", "week")) %>%
     dplyr::mutate(site = match(district, qd$units))
   planting <- planting_summary(dplyr::select(pq_d, site, PDAT, member, rain30, dry30, days_covered))
   list(weekly = join(sm$weekly), site = join(sm$site), planting = join(planting))

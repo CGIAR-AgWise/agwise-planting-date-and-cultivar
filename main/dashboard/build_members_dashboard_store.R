@@ -26,12 +26,21 @@
 #
 #   --usecases    usecase directory basenames under data/usecases/ (e.g.
 #                 useCase_Malawi_members_nov_govdates_2cult_drystart); default:
-#                 every usecase with a members recommendations dataset.
+#                 every usecase matching --usecase-pattern with a members
+#                 recommendations dataset.
+#   --usecase-pattern  regex on usecase directory names when --usecases is not
+#                 given (default: the _drystart_wt_soilnp runs, plus Rwanda's
+#                 _soiln runs for crops without a DSSAT P model; "." takes all)
+#   --exclude-usecases  usecase directory basenames (comma-separated) left out
+#                 of the --usecase-pattern match (default: Rwanda's 2-cultivar
+#                 maize run, superseded by the 3-cultivar one; "" keeps all)
 #   --skip-bundle don't repackage data/usecases/results/members_dashboard_app_bundle(.zip)
 #   --skip-outlook  don't build the Season outlook tables
 #   --keep-past-dates keep planting dates that have passed; by default options
 #                 planted before (today - --past-days, default 3) are dropped,
 #                 today being the day this script runs
+#   --keep-past-dates-for  usecase directory basenames (comma-separated) that
+#                 keep all their planting dates, e.g. a past season under review
 #   --products-dir  agwise-datasourcing products folder holding the members' weather
 #   --build-districts TRUE|FALSE  district (admin 2) tables too (default TRUE)
 #   --spatial-aggregate-by  median and/or mean, comma-separated (default median):
@@ -51,6 +60,11 @@ repo_root <- normalizePath(file.path(script_dir, "..", ".."))
 cli <- commandArgs(trailingOnly = TRUE)
 i <- which(cli == "--usecases")
 usecases_filter <- if (length(i) == 1 && i < length(cli)) trimws(strsplit(cli[[i + 1]], ",")[[1]]) else NULL
+i <- which(cli == "--usecase-pattern")
+usecase_pattern <- if (length(i) == 1 && i < length(cli)) cli[[i + 1]] else "_drystart_wt_soilnp$|^useCase_Rwanda_.*_drystart_wt_soiln$"
+i <- which(cli == "--exclude-usecases")
+exclude_usecases <- if (length(i) == 1 && i < length(cli)) trimws(strsplit(cli[[i + 1]], ",")[[1]]) else
+  "useCase_Rwanda_members_sep_onset_2cult_drystart_wt_soilnp"
 `%||%` <- function(a, b) if (is.null(a)) b else a
 i <- which(cli == "--products-dir")
 products_dir <- path.expand(if (length(i) == 1 && i < length(cli)) cli[[i + 1]] else
@@ -68,6 +82,8 @@ i <- which(cli == "--past-days")
 past_days <- if (length(i) == 1 && i < length(cli)) as.integer(cli[[i + 1]]) else 3L
 pdat_cutoff <- if ("--keep-past-dates" %in% cli) NA else Sys.Date() - past_days
 if (!is.na(pdat_cutoff)) message("Dropping planting dates before ", pdat_cutoff, " (today - ", past_days, " days)")
+i <- which(cli == "--keep-past-dates-for")
+keep_past_for <- if (length(i) == 1 && i < length(cli)) strsplit(cli[[i + 1]], ",")[[1]] else character(0)
 # Rains-start rule for the outlook; the members are bias-corrected to CHIRPS,
 # so the dry-day threshold is the CHIRPS-calibrated one
 OUTLOOK_ONSET_RULE <- "dccms"
@@ -110,8 +126,10 @@ results_dir <- file.path(usecases_dir, "results")
 store_dir <- file.path(results_dir, "members_dashboard_store")
 
 # Fixed-depth lookup (no recursive walk through the per-point transform/ trees)
-usecase_dirs <- if (is.null(usecases_filter)) list.dirs(usecases_dir, recursive = FALSE) else
-  file.path(usecases_dir, usecases_filter)
+usecase_dirs <- if (is.null(usecases_filter)) {
+  d <- list.dirs(usecases_dir, recursive = FALSE)
+  d[grepl(usecase_pattern, basename(d)) & !basename(d) %in% exclude_usecases]
+} else file.path(usecases_dir, usecases_filter)
 missing <- usecase_dirs[!dir.exists(usecase_dirs)]
 if (length(missing)) stop("Usecase director(ies) not found: ", paste(basename(missing), collapse = ", "))
 rec_dirs <- unlist(lapply(usecase_dirs, function(u) {
@@ -141,14 +159,16 @@ for (d in rec_dirs) {
   message(sprintf("  %-12s %-8s %s (%d points, %d members)", meta$country, meta$crop, usecase,
                   meta$n_points, meta$forecast$n_members))
   iso3 <- countrycode::countrycode(meta$country, "country.name", "iso3c")
+  cutoff <- if (usecase %in% keep_past_for) NA else pdat_cutoff
+  if (usecase %in% keep_past_for) message("    keeping all planting dates")
   cur <- list()
   for (t in tables) {
     x <- arrow::read_parquet(file.path(d, paste0(t, ".parquet")))
-    if (!is.na(pdat_cutoff) && t == "options") {
-      x <- x[as.Date(x$PDAT) >= pdat_cutoff, ]
+    if (!is.na(cutoff) && t == "options") {
+      x <- x[as.Date(x$PDAT) >= cutoff, ]
       kept <- unique(x[, c("XLAT", "LONG", "Cultivar", "week")])
     }
-    if (!is.na(pdat_cutoff) && t == "member_yields") {
+    if (!is.na(cutoff) && t == "member_yields") {
       x <- dplyr::semi_join(x, kept, by = c("XLAT", "LONG", "Cultivar", "week"))
     }
     cur[[t]] <- x
@@ -187,7 +207,7 @@ for (d in rec_dirs) {
         export_cache[[key]] <- list(ex = ex, tabs = outlook_tables(ex, tiers))
       }
       ol <- build_rain_outlook(export_cache[[key]]$ex, export_cache[[key]]$tabs, opts)
-      if (!is.na(pdat_cutoff)) ol$planting <- ol$planting[as.Date(ol$planting$PDAT) >= pdat_cutoff, ]
+      if (!is.na(cutoff)) ol$planting <- ol$planting[as.Date(ol$planting$PDAT) >= cutoff, ]
       go <- govt_onset_of(meta, unique(ol$site[, c("XLAT", "LONG")]))
       if (!is.null(go)) ol$site <- dplyr::left_join(ol$site, go, by = c("XLAT", "LONG"))
       for (t in names(ol)) {
@@ -213,7 +233,7 @@ for (d in rec_dirs) {
         }
       }
       if (build_districts) {
-        dopts <- if (is.na(pdat_cutoff)) opts else opts[as.Date(opts$PDAT) >= pdat_cutoff, ]
+        dopts <- if (is.na(cutoff)) opts else opts[as.Date(opts$PDAT) >= cutoff, ]
         for (how in spatial_aggregate_by) for (set in POINT_SETS) {
           if (nrow(dsets[[set]]) == 0) next
           od <- district_outlook_tables(export_cache[[key]]$ex, export_cache[[key]]$tabs, dopts,
@@ -271,6 +291,7 @@ if (build_outlook) {
 jsonlite::write_json(list(built = as.character(Sys.Date()),
                           planting_date_cutoff = if (is.na(pdat_cutoff)) NULL else as.character(pdat_cutoff),
                           past_days = past_days,
+                          keep_past_dates_for = keep_past_for,
                           districts = if (build_districts) list(
                             source = "geoBoundaries ADM2 (points outside every polygon: district of the nearest point inside one)",
                             spatial_aggregate_by = spatial_aggregate_by, point_sets = POINT_SETS,

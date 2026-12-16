@@ -237,9 +237,8 @@ Rscript usecases/run_usecase.R usecases/configs/RWA/maize_sep_init.yml
   `result/DSSAT/AOI/members/` (probabilistic outputs and recommendations).
 - **All use cases together**: a Shiny app that browses the results of many
   countries/crops at once - see `README_shiny_dashboard.md`.
-- **Member runs**: a Shiny app for the 51-member results; build its data with
-  `Rscript main/dashboard/build_members_dashboard_store.R`, then run
-  `shiny::runApp("main/dashboard/members_dashboard_app")`.
+- **Member runs**: a Shiny app for the 51-member results, plus a static HTML
+  dashboard and a district PDF report per run; see `main/dashboard/README.md`.
 - **Kvuno upload**: `main/Kvuno/prepare_kvuno_upload.R` converts a result
   file to the Kvuno (kvuno.agwise.org) upload format;
   `merge_kvuno_uploads_by_crop.R` combines countries per crop.

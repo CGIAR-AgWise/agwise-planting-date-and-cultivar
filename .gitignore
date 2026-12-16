@@ -92,3 +92,6 @@ workflow_improvement_suggestions.txt
 
 __pycache__/
 .ipynb_checkpoints/
+
+# Per-run inputs (wet-threshold fits etc.); kept local for now
+usecases/inputs/

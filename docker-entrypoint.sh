@@ -12,6 +12,9 @@
 #   OUTPUT_CONTAINER    results container; unset = no upload
 #   RUN_MONTH           YYYY-MM results folder (default: current UTC month)
 #   CDSAPI_KEY          Copernicus key, read by cdsapi (CDSAPI_URL is set in the image)
+#   CDS_KEYVAULT        Key Vault to read the key from when CDSAPI_KEY is unset
+#                       (secret CDS_SECRET_NAME, default cds-api-key), with the
+#                       managed identity BLOB_MSI_CLIENT_ID
 #
 # FUSE needs: --cap-add SYS_ADMIN --security-opt apparmor:unconfined --device /dev/fuse
 set -euo pipefail
@@ -75,6 +78,23 @@ else
   echo "BLOB_NAME not set - no blob mounts, using local paths"
   export AGWISE_DATA_ROOT="${AGWISE_DATA_ROOT:-/mnt/agwise_data_root}"
   export AGWISE_LOCAL_ROOT="${AGWISE_LOCAL_ROOT:-/mnt/agwise_local_root}"
+fi
+
+# CDS key from Key Vault with the managed identity, unless given directly
+read_cds_key() {
+  local url="http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.azure.net"
+  if [ -n "${BLOB_MSI_CLIENT_ID:-}" ]; then url="$url&client_id=$BLOB_MSI_CLIENT_ID"; fi
+  local token
+  token=$(curl -sSf -H Metadata:true "$url" |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])') || return 1
+  curl -sSf -H "Authorization: Bearer $token" \
+    "https://$CDS_KEYVAULT.vault.azure.net/secrets/${CDS_SECRET_NAME:-cds-api-key}?api-version=7.4" |
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["value"])'
+}
+if [ -z "${CDSAPI_KEY:-}" ] && [ -n "${CDS_KEYVAULT:-}" ]; then
+  CDSAPI_KEY=$(read_cds_key) || { echo "Could not read the CDS key from Key Vault $CDS_KEYVAULT" >&2; exit 1; }
+  export CDSAPI_KEY
+  echo "CDS key read from Key Vault $CDS_KEYVAULT"
 fi
 
 STARTED=$(date -u +%Y-%m-%dT%H:%M:%SZ)

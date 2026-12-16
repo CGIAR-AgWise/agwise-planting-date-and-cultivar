@@ -20,7 +20,9 @@
 # checking the filesystem.
 resolve_prestaged_dssat_source_dir <- function(
     country_code, zone, season_year, use_case_name,
-    datasourcing_products_dir = "~/agwise-datasourcing/dataops/datasourcing/Data/Global_GeoData/Processed/products",
+    datasourcing_products_dir = Sys.getenv(
+      "AGWISE_DATA_PRODUCTS_DIR",
+      "~/agwise-datasourcing/dataops/datasourcing/Data/Global_GeoData/Processed/products"),
     kind = "forecast") {
 
   candidate_names <- c(
@@ -323,7 +325,9 @@ prepend_spinup_weather <- function(target_dir, spinup_dir, window_start) {
 # calls is idempotent.
 import_prestaged_dssat_files <- function(
     complete_usecase, repo_root,
-    datasourcing_products_dir = "~/agwise-datasourcing/dataops/datasourcing/Data/Global_GeoData/Processed/products") {
+    datasourcing_products_dir = Sys.getenv(
+      "AGWISE_DATA_PRODUCTS_DIR",
+      "~/agwise-datasourcing/dataops/datasourcing/Data/Global_GeoData/Processed/products")) {
 
   products_dir <- complete_usecase$dssat_source_products_dir
   if (is.null(products_dir)) products_dir <- datasourcing_products_dir

@@ -40,7 +40,10 @@ load_dssat_defaults <- function(usecase, repo_root) {
     simulate_N            = FALSE,
     # ISRIC AfSoilGrids250m Mehlich-3 P (0-30 cm), used to add soil P to the
     # FILEX when a fertilizer mode or simulate_P is on and SOIL.SOL has no P block.
-    soil_p_raster         = "~/agwise-datasourcing/dataops/datasourcing/Data/Global_GeoData/Landing/Soil/soilGrids/af_p_0-30cm_30s.tif",
+    # AGWISE_LOCAL_ROOT is the Landing tree (set in the container)
+    soil_p_raster         = file.path(Sys.getenv("AGWISE_LOCAL_ROOT",
+      "~/agwise-datasourcing/dataops/datasourcing/Data/Global_GeoData/Landing"),
+      "Soil/soilGrids/af_p_0-30cm_30s.tif"),
     # Optional, ranks fertilizer treatments by net return when the
     # treatments file has a cost column.
     crop_price            = NULL,

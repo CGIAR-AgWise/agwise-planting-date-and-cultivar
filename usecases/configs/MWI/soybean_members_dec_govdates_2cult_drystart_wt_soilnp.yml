@@ -25,7 +25,6 @@ planting_dates_file: usecases/inputs/MWI/MWI_onset_2026_27_points.csv   # first 
 planting_dates_column: poster_window_start   # column with that date
 planting_dates_provider: the Malawi Department of Climate Change and Meteorological Services   # who set the dates (report text)
 bc_obs_window: season              # QDM calibrated on season months only, not full calendar years
-datasourcing_repo_dir: ~/Alvaro_repos/data_sourcing   # data_sourcing checkout with season QDM and wet threshold; drop once released
 ensemble_members: true             # run DSSAT on each of the 51 SEAS5 members
 index_soilwat: 0                   # initial soil water: 0 = wilting point, 1 = field capacity
 bc_wet_threshold:                  # per-zone wet-day threshold (mm) applied before QDM

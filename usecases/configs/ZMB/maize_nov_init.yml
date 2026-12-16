@@ -28,4 +28,3 @@ generate_dssat_via_datasourcing: true   # create WTH/SOIL files via agwise-datas
 resolution_km: 10                  # site-grid spacing (default 5)
 build_dashboard: true              # build the results dashboard
 bc_obs_window: season              # QDM calibrated on season months only, not full calendar years
-datasourcing_repo_dir: ~/Alvaro_repos/data_sourcing   # data_sourcing checkout with season QDM; drop once released

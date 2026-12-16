@@ -64,7 +64,9 @@ stage_member_weather <- function(complete_usecase, repo_root, member, products_d
 ### Run DSSAT and merge once per member; returns all members bound together
 run_members_dssat <- function(
     complete_usecase, repo_root, TRT,
-    datasourcing_products_dir = "~/agwise-datasourcing/dataops/datasourcing/Data/Global_GeoData/Processed/products") {
+    datasourcing_products_dir = Sys.getenv(
+      "AGWISE_DATA_PRODUCTS_DIR",
+      "~/agwise-datasourcing/dataops/datasourcing/Data/Global_GeoData/Processed/products")) {
   products_dir <- complete_usecase$dssat_source_products_dir %||% datasourcing_products_dir
   result_dir <- file.path(
     project_usecase_dir(repo_root, complete_usecase$country_name, complete_usecase$use_case_name),

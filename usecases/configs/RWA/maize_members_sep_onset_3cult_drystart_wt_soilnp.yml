@@ -26,7 +26,6 @@ build_dashboard: false             # members runs use the members dashboard inst
 onset_rule: agwise_default         # first planting date = onset detected in the ensemble-mean forecast rain (main/DSSAT/onset_rules.csv)
 n_planting_dates_after_onset: 5    # onset + 5 weekly dates = 6 planting dates
 bc_obs_window: season              # QDM calibrated on season months only, not full calendar years
-datasourcing_repo_dir: ~/Alvaro_repos/data_sourcing   # data_sourcing checkout with season QDM; drop once released
 ensemble_members: true             # run DSSAT on each of the 51 SEAS5 members
 index_soilwat: 0                   # initial soil water: 0 = wilting point, 1 = field capacity
 bc_wet_threshold:                  # per-zone wet-day threshold (mm) applied before QDM

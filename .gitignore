@@ -95,3 +95,8 @@ __pycache__/
 
 # Per-run inputs (wet-threshold fits etc.); kept local for now
 usecases/inputs/
+
+# Docker build inputs that must never be committed
+dssat-bin/
+secrets.env
+*.env

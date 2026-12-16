@@ -215,6 +215,8 @@ Environment variables (defaults point to the CGLabs installation):
 
 ```text
 AGWISE_DATA_BIN            Path to the agwise-data executable
+AGWISE_DATA_REPO_DIR       data_sourcing checkout (its r/agwise_data.R is sourced)
+AGWISE_DATA_PRODUCTS_DIR   Folder for the DSSAT exports agwise-data writes
 AGWISE_N_CORES             Max parallel workers for DSSAT steps
 AGWISE_MEM_LIMIT_GB        Memory available, if it can't be detected
 AGWISE_TMPDIR              Scratch folder for temporary files
@@ -228,6 +230,25 @@ Run a use case (check the configuration first with `--dry-run`):
 Rscript usecases/run_usecase.R usecases/configs/RWA/maize_sep_init.yml --dry-run
 Rscript usecases/run_usecase.R usecases/configs/RWA/maize_sep_init.yml
 ```
+
+### With Docker (and on Azure Batch)
+
+`Dockerfile` builds the pipeline with R, DSSAT and the `agwise-data` CLI
+(build steps at the top of the file). `docker-entrypoint.sh` runs one use
+case: it mounts the Azure Blob cache (`Processed/` and `Landing/`) with
+blobfuse2, runs the config, and copies `result/`, the logs and a
+`manifest.json` (code versions, exit code) to
+`<OUTPUT_CONTAINER>/<ISO3>/<crop>/<use_case_name>/<YYYY-MM>/`. The
+environment variables are listed at the top of the entrypoint.
+
+```bash
+docker run --rm --cap-add SYS_ADMIN --security-opt apparmor:unconfined --device /dev/fuse \
+  -e BLOB_NAME=<account> -e BLOB_STRING="<connection string>" \
+  -e OUTPUT_CONTAINER=forecasting-simulations -e CDSAPI_KEY=<key> \
+  agwise-planting-date-and-cultivar:<tag> usecases/configs/RWA/maize_sep_init.yml
+```
+
+On Azure Batch the pool's managed identity replaces `BLOB_STRING`.
 
 ## Results and dashboards
 

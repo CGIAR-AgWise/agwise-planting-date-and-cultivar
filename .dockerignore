@@ -1,0 +1,24 @@
+# Only main/, usecases/, Landing/, dssat-bin/ and the entrypoint are copied;
+# this keeps the build context small and secrets out.
+.git
+data/
+Data/
+logs/
+legacy_code/
+docs/
+chirps/
+station_data/
+nigeria_maize_season_assessment/
+main/ForecastValidation/
+main/dev_tools/
+usecases/inputs/
+usecases/configs_dev/
+**/.ipynb_checkpoints
+**/__pycache__
+.Rproj.user/
+.claude/
+*.nc
+*.tif
+*.env
+secrets.env
+.DS_Store

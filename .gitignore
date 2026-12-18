@@ -3,6 +3,9 @@ data/
 data/archive/
 archive/
 
+# Ad-hoc assessment scratch folder (copied source rasters, not repo data)
+nigeria_maize_season_assessment/
+
 **/*.nc
 
 # History files
@@ -18,6 +21,11 @@ archive/
 
 # Example code in package build process
 *-Ex.R
+
+# Exploratory scripts
+main/dashboard/package_dashboard_app_for_laptop.R
+main/dev_tools/
+check_n_points_in_region.R
 
 # Output files from R CMD build
 /*.tar.gz
@@ -46,11 +54,44 @@ vignettes/*.pdf
 # R Environment Variables
 .Renviron
 
-# pkgdown site
-docs/
-
 # translation temp files
 po/*~
 
 # RStudio Connect folder
 rsconnect/
+
+# Jupyter server files
+*.ipynb_checkpoints
+
+# Legacy weather pipeline, remote sensing and example scripts (moved out of production)
+legacy_code/
+
+# Development and experiment configs (kept local)
+usecases/configs_dev/
+
+# Research code and data (kept local)
+main/ForecastValidation/
+main/DSSAT/build_historical_dataset.R
+usecases/run_historical_seasons.R
+seasonal_dryspell.py
+station_data/
+Malawi_points.txt
+
+# Working notes (kept local)
+AUTOMATION_PLAN.md
+AZURE_CONTAINERIZATION_PLAN.md
+DISCUSSION_*.md
+Malawi_maize_cultivars_yields_soil.md
+PROJECTS.md
+TODO.md
+cds_timing_investigation_findings.txt
+data_sourcing_bugs.txt
+future_work.txt
+outdated_scripts.txt
+workflow_improvement_suggestions.txt
+
+__pycache__/
+.ipynb_checkpoints/
+
+# Per-run inputs (wet-threshold fits etc.); kept local for now
+usecases/inputs/

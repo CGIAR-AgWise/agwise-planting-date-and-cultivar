@@ -2,22 +2,35 @@
 # Script: common_helpers.R
 # Purpose: Shared DSSAT path, package, and workflow helper functions.
 #
-# Author: Jemal S. Ahmed
-# Email: jemal.ahmed@cgiar.org
+# Authors: Alvaro Carmona-Cabrero, Jemal S. Ahmed (jemal.ahmed@cgiar.org)
 # Institution: Alliance of Bioversity International and CIAT (CGIAR)
-# Date: 2026-05-29
+# Date: 2026-06-07
 ###############################################################################
 
-### Common EXTpath
+
+### Load or install required packages ----
+load_or_install <- function(pkg) {
+  if (!requireNamespace(pkg, quietly = TRUE)) {
+    install.packages(pkg)
+  }
+  suppressPackageStartupMessages(library(pkg, character.only = TRUE))
+}
+
+
+### Data directory path ----
 project_data_dir <- function(project_root) {
   lower_path <- file.path(project_root, "data")
   if (dir.exists(lower_path)) "data" else "Data"
 }
 
+
+### Usecases path ----
 project_usecases_dir <- function(project_root) {
   file.path(project_root, project_data_dir(project_root), "usecases")
 }
 
+
+### Usecase-specific path ----
 project_usecase_dir <- function(project_root, country, useCaseName) {
   data_root <- file.path(project_root, project_data_dir(project_root))
   usecase_name <- paste0("useCase_", country, "_", useCaseName)
@@ -30,8 +43,41 @@ project_usecase_dir <- function(project_root, country, useCaseName) {
   }
 }
 
-create_extdata_path <- function(project_root, country, useCaseName, Crop, 
-                                varietyid, AOI = F) {
+
+### Discover crops with finished DSSAT results (any dir ending in
+### <Crop>/result/DSSAT/AOI under the given usecase folder) ----
+discover_crops <- function(usecase_dir) {
+  all_dirs <- list.dirs(usecase_dir, recursive = TRUE, full.names = TRUE)
+  aoi_dirs <- all_dirs[grepl("/result/DSSAT/AOI$", all_dirs)]
+  crop_names <- vapply(aoi_dirs, function(d) basename(dirname(dirname(dirname(d)))), character(1))
+  setNames(aoi_dirs, crop_names)
+}
+
+
+### Locate the raw merged RDS's base filename (the one merge_DSSAT_output()
+### and export_cropmask_full_results() share), excluding derived files ----
+find_base_filename <- function(result_dir, crop) {
+  candidates <- list.files(result_dir, pattern = "_AOI_season_[0-9]+\\.RDS$")
+  candidates <- candidates[!grepl("_cropmask\\.RDS$", candidates)]
+  if (length(candidates) == 0) {
+    stop("No raw merged RDS found for crop '", crop, "' in ", result_dir)
+  }
+  sub("\\.RDS$", "", candidates[[1]])
+}
+
+
+### Usecase-specific path ----
+get_country_dir <- function(project_root, country, useCaseName) {
+  data_root <- file.path(project_root, project_data_dir(project_root))
+  country_code <- countrycode(country, origin = 'country.name', destination = 'iso3c')
+  country_dir <- file.path(data_root, "countries", country_code)
+  
+  country_dir
+}
+
+### Common EXTpath ----
+create_extdata_path <- function(project_root, country, useCaseName, Crop,
+                                varietyid, AOI = FALSE) {
   subfolder <- ifelse(AOI, "AOI", "fieldData")
   path <- file.path(
     project_usecase_dir(project_root, country, useCaseName),
@@ -45,24 +91,21 @@ create_extdata_path <- function(project_root, country, useCaseName, Crop,
 }
 
 
-### Common DSSAT template data path
-create_dssat_temdata_path <- function(project_root, country, useCaseName, Crop) {
-  usecase_dir <- project_usecase_dir(project_root, country, useCaseName)
-  candidates <- c(
-    file.path(usecase_dir, Crop, "Landing", "DSSAT"),
-    file.path(usecase_dir, Crop, "DSSAT")
-  )
-  path.to.temdata <- candidates[dir.exists(candidates)][1]
-  if (is.na(path.to.temdata) || !dir.exists(path.to.temdata)) {
-    stop("Directory with DSSAT Template Data (soil and weather files) does ", 
-         "not exist, please add the template files. Process will stop.")
+### Common DSSAT template data path ----
+check_dssat_temdata_path <- function(project_root) {
+  dssat_landing_path <- file.path(project_root, "Landing/DSSAT")
+  if (!dir.exists(dssat_landing_path)) {
+    stop("Directory with DSSAT template data (genetic, soil, and FILEX ",
+         "template files) does not exist, please add the template files. ",
+         "Process will stop.")
   }
-  paste0(path.to.temdata, "/")
+  paste0(dssat_landing_path, "/")
 }
 
 
-create_dssat_working_path <- function(path.to.extdata, i, zone = NA, level2 = NA) {
-  
+### Common DSSAT working path ----
+create_dssat_working_path <- function(path.to.extdata, i, zone = NA,
+ level2 = NA) {
   # sanity check
   if (!is.na(level2) && is.na(zone)) {
     stop(
@@ -70,55 +113,33 @@ create_dssat_working_path <- function(path.to.extdata, i, zone = NA, level2 = NA
       "to be able to get data for level 2 (administrative level 2)."
     )
   }
-  
+
   exte_id <- paste0("EXTE", formatC(as.integer(i), width = 4, flag = "0"))
-  
+
   sub_path <- dplyr::case_when(
     !is.na(zone) & !is.na(level2) ~ file.path(zone, level2, exte_id),
     !is.na(zone) &  is.na(level2) ~ file.path(zone, exte_id),
     is.na(zone)  &  is.na(level2) ~ exte_id
   )
-  
+
   working_path <- file.path(path.to.extdata, sub_path)
-  
+
   if (!dir.exists(working_path)) {
+    warning("create_dssat_working_path(): '", working_path,
+            "' did not already exist and had to be created - ",
+            "this is expected only for the legacy (non-pre-staged) ",
+            "generation path.")
     dir.create(working_path, recursive = TRUE)
   }
-  
+
   working_path
 }
 
 
-### TODO: Check whether this is a good common function or not
-define_pathOUT <- function(path.to.extdata, i, zone = NA, level2 = NA) {
-  if (!is.na(level2) && is.na(zone)) {
-    stop(
-      "You need to define a zone (administrative level 1) ",
-      "to get data for level 2 (administrative level 2)."
-    )
-  }
-  exte_id <- paste0(
-    "EXTE",
-    formatC(as.integer(i), width = 4, flag = "0")
-  )
-  pathOUT <- if (!is.na(zone) && !is.na(level2)) {
-    file.path(path.to.extdata, zone, level2, exte_id)
-  } else if (!is.na(zone)) {
-    file.path(path.to.extdata, zone, exte_id)
-  } else {
-    file.path(path.to.extdata, exte_id)
-  }
-  if (!dir.exists(pathOUT)) {
-    dir.create(pathOUT, recursive = TRUE)
-  }
-  return(pathOUT)
-}
-
-
-### Produce the AOI_GPS.RDS file
+### Produce the AOI_GPS.RDS file ----
 getGridCoordinates <- function(
-    country, useCaseName, Crop, resltn = 0.05, project_root, provinces = NULL, 
-    district = NULL) { 
+    country, useCaseName, Crop, resltn = 0.05, project_root, provinces = NULL,
+    district = NULL, force_reanalysis = TRUE) {
   
   pathOut <- file.path(
     project_usecase_dir(project_root, country, useCaseName),
@@ -128,10 +149,14 @@ getGridCoordinates <- function(
     dir.create(file.path(pathOut), recursive = T)
   }
   
-  ### get country abbreviation to used in gdam function
-  # countryCC <- countrycode(country, origin = 'country.name', destination = 'iso3c')
-  
-  ### read the relevant shape file from gdam to be used to crop the global data
+  # Do not compute if not requested and AOI_GPS.RDS exists
+  if (!force_reanalysis && file.exists(paste0(pathOut, "AOI_GPS.RDS"))) {
+    State_LGA <- readRDS(paste0(pathOut, "AOI_GPS.RDS"))
+    
+    return(State_LGA)
+  }
+
+  # Read the relevant shape file from gdam to be used to crop the global data
   countrySpVec <- geodata::gadm(country, level = 2, path = '.')
   
   if(!is.null(provinces)) {
@@ -150,7 +175,7 @@ getGridCoordinates <- function(
   ymin <- ext(level3)[3]
   ymax <- ext(level3)[4]
   
-  ### define a rectangular area that covers the whole study area (with buffer of 10 km around)
+  # Define a rectangular area that covers the whole study area (buffer of 10 km)
   lon_coors <- unique(round(seq(xmin - 0.1, xmax + 0.1, by = resltn),
                             digits = 3))
   lat_coors <- unique(round(seq(ymin - 0.1, ymax + 0.1, by = resltn),
@@ -194,15 +219,49 @@ getGridCoordinates <- function(
 }
 
 
+### Detect available RAM in GB, reserving headroom for other processes ----
+#
+# This JupyterHub pod's ~32 GiB cgroup memory limit is shared by everything
+# running in the session - RStudio, terminal shells, the agwise-datasourcing
+# Python process, etc. - not allocated separately per process (confirmed via
+# dmesg: a single rsession process alone hit the full 32 GiB and got OOM
+# killed by the kernel, crashing the whole pod). Sizing a parallel worker
+# pool off the FULL limit risks tipping the shared budget over even when
+# this step alone looks "safe" on paper - a headroom reserve (default 8 GB,
+# matching agwise-datasourcing's own memory.py, which documents the same
+# constraint) leaves room for everything else in the pod.
+#
+# Also checks cgroup v2 (memory.max) before the v1 path below - this
+# platform's nodes use v2, and the v1-only check previously in place here
+# silently fell through to /proc/meminfo's host-wide MemAvailable (~214 GiB
+# on this node, 7x the real ~32 GiB pod cap), the exact trap
+# agwise-datasourcing's memory.py was written to avoid.
 detect_available_ram_gb <- function() {
+  headroom_gb <- suppressWarnings(as.numeric(Sys.getenv("AGWISE_MEM_HEADROOM_GB", unset = NA_character_)))
+  if (is.na(headroom_gb)) headroom_gb <- 8
+
+  env_override <- suppressWarnings(as.numeric(Sys.getenv("AGWISE_MEM_LIMIT_GB", unset = NA_character_)))
+  if (!is.na(env_override)) return(max(1, env_override - headroom_gb))
+
+  cgroup_v2_file <- "/sys/fs/cgroup/memory.max"
+  if (file.exists(cgroup_v2_file)) {
+    raw <- trimws(suppressWarnings(readLines(cgroup_v2_file, warn = FALSE))[1])
+    if (length(raw) && !identical(raw, "max")) {
+      ram_limit_bytes <- suppressWarnings(as.numeric(raw))
+      if (!is.na(ram_limit_bytes)) return(max(1, ram_limit_bytes / 1024 ^ 3 - headroom_gb))
+    }
+  }
+
   ram_limit_file <- "/sys/fs/cgroup/memory/memory.limit_in_bytes"
   if (file.exists(ram_limit_file)) {
     ram_limit_bytes <- suppressWarnings(as.numeric(readLines(ram_limit_file, warn = FALSE)))
     if (!is.na(ram_limit_bytes) && ram_limit_bytes < 2 ^ 60) {
-      return(ram_limit_bytes / 1024 ^ 3)
+      return(max(1, ram_limit_bytes / 1024 ^ 3 - headroom_gb))
     }
   }
 
+  # No cgroup limit found - fall back to host-level free memory (only
+  # correct outside a container, e.g. bare metal/VM with no memory cap).
   if (file.exists("/proc/meminfo")) {
     mem_line <- grep("^MemAvailable:", readLines("/proc/meminfo", warn = FALSE), value = TRUE)
     mem_kb <- suppressWarnings(as.numeric(sub("^MemAvailable:[[:space:]]+([0-9]+).*", "\\1", mem_line[1])))
@@ -215,8 +274,10 @@ detect_available_ram_gb <- function() {
   NA_real_
 }
 
-### Plan multisession
-plan_multisession <- function(per_worker_gb, max_workers = NULL) {
+### Plan multisession ----
+plan_multisession <- function(per_worker_gb, max_workers = NULL,
+ only_get_workers = FALSE) {
+
   requested_workers <- max_workers
   if (is.null(requested_workers)) {
     env_workers <- Sys.getenv("AGWISE_N_CORES", unset = NA_character_)
@@ -244,7 +305,12 @@ plan_multisession <- function(per_worker_gb, max_workers = NULL) {
     workers <- min(as.integer(requested_workers), memory_workers)
   }
   workers <- max(1L, as.integer(workers))
-  
+
+  # Just get workers
+  if (only_get_workers) {
+    return(workers)
+  }
+
   # Activate plan
   if (!is.null(requested_workers)) {
     options(parallelly.maxWorkers.localhost = Inf)
@@ -268,16 +334,16 @@ plan_multisession <- function(per_worker_gb, max_workers = NULL) {
 }
 
 
-### Load inputData. If missing, produce it
+### Load inputData. If missing, produce it ----
 load_or_generate_inputData <- function(country, useCaseName, Crop, project_root,
                                        inputData = NULL) {
-  
+
   if (is.null(inputData)) {
-    
+
     inputData_path <- file.path(
       project_usecase_dir(project_root, country, useCaseName),
       Crop, "data_curation", country, "AOI_GPS.RDS")
-    
+
     if (file.exists(inputData_path)) {
       inputData <- readRDS(inputData_path)
     } else {
@@ -286,31 +352,64 @@ load_or_generate_inputData <- function(country, useCaseName, Crop, project_root,
       inputData <- readRDS(inputData_path)
     }
   }
-  
+
   return(inputData)
 }
 
-### Load or install required packages
-load_or_install <- function(pkg) {
-  if (!requireNamespace(pkg, quietly = T)) {
-    install.packages(pkg)
-  }
-  suppressPackageStartupMessages(library(pkg, character.only = T))
-}
 
-
-### Function to write DSSAT progress log files
-write_dssat_log <- function(messages_list, file) {
+### Function to write DSSAT progress log files ----
+# append = TRUE adds to an existing log instead of overwriting it, so a
+# log can be built up incrementally (e.g. one call per zone) and still
+# contain every zone processed so far even if a later zone crashes.
+write_dssat_log <- function(
+    messages_list, file, project_root, country, useCaseName, Crop,
+    append = FALSE) {
   file_path <- file.path(
     project_usecase_dir(project_root, country, useCaseName),
     Crop,
     file)
   dir.create(dirname(file_path), recursive = TRUE, showWarnings = FALSE)
+
   # Flatten list to single character vector
   log_lines <- unlist(messages_list)
-  
+
   # Write to file
-  writeLines(log_lines, con = file_path)
-  
+  if (append) {
+    cat(log_lines, file = file_path, sep = "\n", append = TRUE)
+    cat("\n", file = file_path, append = TRUE)
+  } else {
+    writeLines(log_lines, con = file_path)
+  }
+
   message("Log written to: ", file_path)
+}
+
+
+### Get the real, on-disk EXTE#### numeric ids (sorted, possibly non-contiguous) ----
+# Pre-staged (datasourcing) exports skip sites with no valid weather data at
+# generation time, so EXTE#### numbering on disk can have gaps (e.g.
+# EXTE0299, EXTE0301, no EXTE0300) - this returns the real ids present,
+# rather than assuming a contiguous 1..count range.
+list_exte_indices <- function(base_dir, varietyid, zone) {
+  # 1. Combine arguments into the final target path
+  target_dir <- file.path(base_dir, varietyid, zone)
+
+  # Safety check
+  if (!dir.exists(target_dir)) {
+    warning(paste("Directory does not exist:", target_dir))
+    return(integer(0))
+  }
+
+  # 2. List immediate directories (non-recursively)
+  all_subdirs <- list.dirs(path = target_dir, full.names = FALSE, recursive = FALSE)
+
+  # 3. Keep only those starting with "EXTE", recover their real numeric id
+  exte_dirs <- all_subdirs[grepl("^EXTE", all_subdirs)]
+  sort(as.integer(gsub("[^0-9]", "", exte_dirs)))
+}
+
+
+### Get number of iterations to run ----
+count_exte_dirs <- function(base_dir, varietyid, zone) {
+  length(list_exte_indices(base_dir, varietyid = varietyid, zone = zone))
 }

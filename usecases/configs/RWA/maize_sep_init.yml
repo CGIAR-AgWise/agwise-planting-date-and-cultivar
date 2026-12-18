@@ -1,0 +1,23 @@
+name: Rwanda maize full seasonal forecast to DSSAT (September 2026 forecast init, lead_months=0, via agwise-datasourcing)
+country_code: RWA                  # ISO3 code
+country_name: Rwanda
+use_case_name: sep_init            # output folder name: useCase_<country>_<use_case_name>
+crop: Maize
+zones:                             # admin-1 units to simulate
+  - City of Kigali
+  - Eastern Province
+  - Northern Province
+  - Southern Province
+  - Western Province
+season_start_month: 9              # first month of the simulated season
+season_start_day: 1
+season_year: 2026
+season_length_months: 4            # unused by the agwise-data path (legacy only)
+lead_months: 0                     # forecast init = season start - lead_months
+varietyids:                        # cultivar IDs in Landing/DSSAT/MZCER048.CUL
+  - 890011                         # RWANDA_SHORT
+  - 890012                         # RWANDA_MEDIUM
+  - 890013                         # RWANDA_LONG
+skip_weather_soil_creation: true   # use the agwise-datasourcing path (required)
+generate_dssat_via_datasourcing: true   # create WTH/SOIL files via agwise-datasourcing if missing
+build_dashboard: true              # build the results dashboard

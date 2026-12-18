@@ -2,15 +2,11 @@
 # Script: helpers_readGeo_CM_zone.R
 # Purpose: Helper functions for preparing DSSAT weather and soil files.
 #
-# Author: Jemal S. Ahmed
-# Email: jemal.ahmed@cgiar.org
+# Authors: Alvaro Carmona-Cabrero, Jemal S. Ahmed (jemal.ahmed@cgiar.org)
 # Institution: Alliance of Bioversity International and CIAT (CGIAR)
-# Date: 2026-05-29
+# Date: 2026-06-07
 ###############################################################################
 
-####################
-# Helper functions #
-####################
 
 # Read RS data and filter observations. Filtering seems unnecessary due to data storage (by zone)
 read_and_filter <- function(file, zone = NA, level2 = NA) {
@@ -39,7 +35,7 @@ read_and_filter <- function(file, zone = NA, level2 = NA) {
 
 # Define pathIn and check for existence
 define_pathIn <- function(general_pathIn, level2, zone, pathIn_zone, Forecast, 
-                          create_path = F) {
+                          create_path = FALSE) {
   if (pathIn_zone && Forecast) {
     pathIn <- file.path(general_pathIn, zone)
     if (!dir.exists(pathIn)) {
@@ -57,8 +53,8 @@ define_pathIn <- function(general_pathIn, level2, zone, pathIn_zone, Forecast,
     } else if (is.na(level2) && !is.na(zone)) {
       # Common path
       pathIn <- file.path(general_pathIn, zone)
-      if (create_path == T & !dir.exists(pathIn)) {
-        dir.create(pathIn, recursive = T)
+      if (create_path == TRUE && !dir.exists(pathIn)) {
+        dir.create(pathIn, recursive = TRUE)
       }
     } else if (!is.na(level2) && is.na(zone)) {
       stop("You need to define first a zone (administrative level 1) ",
@@ -70,7 +66,7 @@ define_pathIn <- function(general_pathIn, level2, zone, pathIn_zone, Forecast,
     pathIn <- general_pathIn
   }
   if (!dir.exists(pathIn)) {
-    dir.create(pathIn, recursive = T)
+    dir.create(pathIn, recursive = TRUE)
     stop(
       "Input path does not exist: ", pathIn, "\n",
       "Please provide a path containing the required RDS input data."
@@ -84,17 +80,46 @@ define_pathIn <- function(general_pathIn, level2, zone, pathIn_zone, Forecast,
 }
 
 
+### Define output path ----
+define_pathOUT <- function(path.to.extdata, i, zone = NA, level2 = NA) {
+  if (!is.na(level2) && is.na(zone)) {
+    stop(
+      "You need to define a zone (administrative level 1) ",
+      "to get data for level 2 (administrative level 2)."
+    )
+  }
+  exte_id <- paste0(
+    "EXTE",
+    formatC(as.integer(i), width = 4, flag = "0")
+  )
+  pathOUT <- if (!is.na(zone) && !is.na(level2)) {
+    file.path(path.to.extdata, zone, level2, exte_id)
+  } else if (!is.na(zone)) {
+    file.path(path.to.extdata, zone, exte_id)
+  } else {
+    file.path(path.to.extdata, exte_id)
+  }
+  if (!dir.exists(pathOUT)) {
+    dir.create(pathOUT, recursive = TRUE)
+  }
+  return(pathOUT)
+}
+
+
 # Get metadata for weather (Rainfall) and Soil data
 get_metadata <- function(AOI, Rainfall, Soil) {
   if(AOI) {
-    metaDataWeather <- as.data.frame(Rainfall[, c(
-      "longitude", 'latitude', "startingDate", "endDate", "NAME_1", "NAME_2")])
+    metaDataWeather <- Rainfall %>%
+      select(any_of(c("longitude", 'latitude', "startingDate", "endDate",
+                      "NAME_1", "NAME_2")))
   } else {
-    metaDataWeather <- as.data.frame(Rainfall[, c(
+    metaDataWeather <- Rainfall %>%
+      select(any_of(c(
       "longitude", 'latitude', "startingDate", "endDate", "NAME_1", "NAME_2", 
-      "yearPi", "yearHi", "pl_j", "hv_j")])
+        "yearPi", "yearHi", "pl_j", "hv_j")))
   }
-  metaData_Soil <- Soil[, c("longitude", "latitude", "NAME_1", "NAME_2")]
+  metaData_Soil <- Soil %>% 
+    select(all_of(c("longitude", "latitude", "NAME_1", "NAME_2")))
   # General metadata that has unique virtual experiments with unique weather, soil, planting and harvesting date
   metaData <- merge(metaDataWeather, metaData_Soil)
   metaData
@@ -146,7 +171,7 @@ depth_names <- function(var_name, depths) {
 #' @export
 slu1 <- function(clay1, sand1) {
   ifelse(sand1 >= 80, (20 - 0.15 * sand1),
-         ifelse(clay1 >= 50,(11 - 0.06 * clay1),
+         ifelse(clay1 >= 50, (11 - 0.06 * clay1),
                 (8 - 0.08 * clay1)))
 }
 
@@ -199,29 +224,47 @@ texture_class <- function (usda_clay, usda_silt) {
 }
 
 
-# Initialize folders for varieties
+### Initialize folders for varieties ----
+# Copies only the variety-independent Step 1 inputs (weather, soil, onset
+# planting dates) from varietyids[1] into every other variety's directory -
+# NOT variety-specific outputs like the FILEX experiment file or DSSAT
+# execution artifacts. list.files(from_path) previously listed variety[1]'s
+# zone directories and file.copy(..., recursive = TRUE) copied each one
+# wholesale, so if variety[1]'s Step 2/3 had already produced FILEX/.OUT
+# files by the time this ran (e.g. resuming an interrupted "full" run,
+# exactly what reuse_existing_filex checkpointing is meant to support),
+# those got silently duplicated into every other variety's directory too -
+# each one keeping variety[1]'s own CULTIVARS entry, so every other variety
+# would silently simulate with the wrong cultivar instead of its own.
 copy_WTH_SOIL_data_for_variety <- function(
-    country, useCaseName, Crop, project_root, AOI = F, varietyids) {
+    country, useCaseName, Crop, project_root, AOI = FALSE, varietyids) {
+
+  usecase_dir <- project_usecase_dir(project_root, country, useCaseName)
+  sub_folder <- if (AOI) "AOI" else "fieldData"
+
+  from_path <- file.path(usecase_dir, Crop, "transform", "DSSAT", sub_folder, varietyids[1])
+
+  all_files <- list.files(from_path, full.names = TRUE, recursive = TRUE)
+  keep_pattern <- "(^|/)([A-Za-z0-9]+\\.WTH|SOIL\\.SOL|onset_planting_dates\\.RDS)$"
+  items_to_copy <- all_files[grepl(keep_pattern, all_files)]
+
   for (varietyid in varietyids[-1]) {
-    usecase_dir <- project_usecase_dir(project_root, country, useCaseName)
-    if (AOI) {
-      from_path <- file.path(
-        usecase_dir, Crop, "transform", "DSSAT", "AOI", varietyids[1])
-      to_path <- file.path(
-        usecase_dir, Crop, "transform", "DSSAT", "AOI", varietyid)  
-    } else if (!AOI) {
-      from_path <- file.path(
-        usecase_dir, Crop, "transform", "DSSAT", "fieldData", varietyids[1])
-      to_path <- file.path(
-        usecase_dir, Crop, "transform", "DSSAT", "fieldData", varietyid)
+    to_path <- file.path(usecase_dir, Crop, "transform", "DSSAT", sub_folder, varietyid)
+
+    rel_paths <- sub(paste0("^", from_path, "/"), "", items_to_copy)
+    dest_paths <- file.path(to_path, rel_paths)
+
+    dir.create(to_path, recursive = TRUE, showWarnings = FALSE)
+    for (dest_dir in unique(dirname(dest_paths))) {
+      dir.create(dest_dir, recursive = TRUE, showWarnings = FALSE)
     }
-    cmd <- sprintf('cp -r "%s/" "%s/"', from_path, to_path)
-    system(cmd)
+
+    file.copy(from = items_to_copy, to = dest_paths, overwrite = TRUE)
   }
 }
 
 
-# Select weather data for one pixel 
+### Select weather data for one pixel  ----
 filter_by_coord <- function(weather_df, coords, i) {
   weather_df[weather_df$longitude == coords$longitude[i] &
                weather_df$latitude  == coords$latitude[i], ]
@@ -230,7 +273,7 @@ filter_by_coord <- function(weather_df, coords, i) {
 
 # Pivot long weather data
 pivot_weather <- function(df, value_name, AOI = TRUE) {
-  
+
   id_cols <- if (AOI) {
     c("longitude", "latitude", "NAME_1", "NAME_2",
       "startingDate", "endDate", "ID")
@@ -239,45 +282,45 @@ pivot_weather <- function(df, value_name, AOI = TRUE) {
       "yearPi", "yearHi", "pl_j", "hv_j",
       "NAME_1", "NAME_2")
   }
-  
+
   out <- tidyr::pivot_longer(
     df,
-    cols = -all_of(id_cols),
+    cols = -any_of(id_cols),
     names_to = c("Variable", "Date"),
     names_sep = "_",
     values_to = value_name
   )  %>%
-    dplyr::select(-ID)
-  
+    dplyr::select(-any_of("ID"))
+
   if (AOI) {
-    out <- unique(dplyr::select(out, -Variable, -startingDate, -endDate))
+    out <- unique(dplyr::select(
+      out, -any_of(c("Variable", "startingDate", "endDate"))))
   } else {
-    out <- dplyr::select(out, -Variable)
+    out <- dplyr::select(out, -any_of("Variable"))
   }
-  
+
   out
 }
 
 
 # Build Weather file
 build_DSSAT_WTH <- function(TMAX, TMIN, SRAD, RAIN) {
-  
+
   tst <- na.omit(Reduce(merge, list(TMAX, TMIN, SRAD, RAIN)))
-  
+
   tst <- tst %>%
     mutate(
       DATE = as.POSIXct(Date, format = "%Y-%m-%d", tz = "UTC")
     ) %>%
-    dplyr::select(DATE, SRAD, TMAX, TMIN, RAIN) %>%
+    dplyr::select(DATE, TMAX, TMIN, SRAD, RAIN) %>%
     mutate(across(c(TMAX, TMIN, SRAD, RAIN), as.numeric)) %>%
+    rowwise() %>%
     mutate(
-      TMAX_RAW = TMAX,
-      TMIN_RAW = TMIN,
-      TMAX = pmax(TMAX_RAW, TMIN_RAW, na.rm = TRUE),
-      TMIN = pmin(TMAX_RAW, TMIN_RAW, na.rm = TRUE)
+      TMAX = max(TMAX, TMIN),
+      TMIN = min(TMAX, TMIN)
     ) %>%
-    dplyr::select(-TMAX_RAW, -TMIN_RAW)
-  
+    ungroup()
+
   tst
 }
 
@@ -286,13 +329,13 @@ build_DSSAT_WTH <- function(TMAX, TMIN, SRAD, RAIN) {
 get_DSSAT_WTH_header <- function(tst, location, i, coords) {
   # Calculate long-term average temperature (TAV)
   tav <- tst %>%
-    summarise(TAV = mean((TMAX + TMIN) / 2, na.rm = T))
+    summarise(TAV = mean((TMAX + TMIN) / 2, na.rm = TRUE))
   
   # Calculate monthly temperature amplitude (AMP)
   amp <- tst %>%
     mutate(month = lubridate::month(DATE)) %>%
     group_by(month) %>%
-    dplyr::summarise(monthly_avg = mean((TMAX + TMIN) / 2, na.rm = T)) %>%
+    dplyr::summarise(monthly_avg = mean((TMAX + TMIN) / 2, na.rm = TRUE)) %>%
     dplyr::summarise(AMP = (max(monthly_avg) - min(monthly_avg)) / 2)
   
   # Location name
@@ -386,7 +429,7 @@ get_texture_params <- function(LCL, LSI, Sand, Depth) {
 modify_ex_profile <- function(
     template_ex_profile, texture_soil, texture, location, country, lat, lon,
     ALB, SLU, LRO, LDR, Depth, LL15, SAT, DUL, SSS, BDM, LOC, LCL, LSI, LNI,
-    LHW, CEC, RGF, i, soil_p = F, P_data = NULL
+    LHW, CEC, RGF, i, soil_p = FALSE, P_data = NULL
 ) {
   soilid <- template_ex_profile %>%
     mutate(PEDON = paste0('TRAN', formatC(width = 5, (as.integer(i)), flag = "0")),
@@ -401,7 +444,7 @@ modify_ex_profile <- function(
            SLU1 = list(SLU),
            SLRO = list(LRO),
            # SMPX = "SA013",  # Mehlich-3. Requires more variables for running P.
-           SMPX = "SA001",  # Olsen. Requires conversion from Mehlich-3 (SoilGrids 0-30cm) using the AgWISE soil phosphorus helper equation.
+           SMPX = "SA001",  # Olsen. Requires conversion from Mehlich-3 (SoilGrids 0-30cm) using an empirical equation in main/RS/get_geo_spatial_data_w_phosphorus.R
            SLDR = list(LDR),
            SLB = list(Depth),
            SLMH = list(rep(-99, length(Depth))),  # No data about master horizon
@@ -495,7 +538,7 @@ get_var_name <- function(var, Depth) {
   }
 }
 
-
+# TODO Compare this function to the one in common_functions.R and see if they can be merged or if one can be removed.
 # Produce AOI_GPS.RDS file in a project subdirectory
 getGridCoordinates <- function(
     country, useCaseName, Crop, project_root, resltn = 0.05, provinces = NULL, 
@@ -573,27 +616,6 @@ getGridCoordinates <- function(
 }
 
 
-# TODO: Revisit this idea
-# Simple estimation of ISDA total P based on texture class
-# estimate_ISDA_total_P <- function(Soil) {
-#   f_avail_0_20 <- ifelse(
-#     Soil$`texture.class_0-20cm` %in% c("sandy", "sandy clay"), 0.07,
-#     ifelse(Soil$`texture.class_0-20cm` %in% c("clay", "clay loam"), 0.04, 0.05)
-#   )
-#   
-#   f_avail_20_50 <- ifelse(
-#     Soil$`texture.class_20-50cm` %in% c("sandy", "sandy clay"), 0.05,
-#     ifelse(Soil$`texture.class_20-50cm` %in% c("clay", "clay loam"), 0.03, 0.04)
-#   )
-#   
-#   # Estimate total P
-#   Soil$totalP_0_20cm <- Soil$`p_0-20cm` / f_avail_0_20
-#   Soil$totalP_20_50cm <- Soil$`p_20-50cm` / f_avail_20_50
-#   
-#   return(Soil)
-# }
-
-
 # Format Depth ("0-20cm", "20-50cm")
 depths_to_numeric <- function(Depth) {
   if (is.numeric(Depth)) {
@@ -607,9 +629,14 @@ depths_to_numeric <- function(Depth) {
 
 
 # Check for ISDA Soil data. If any zone missing, run script to produce it
-check_and_get_ISDA_RDS <- function(country, useCaseName, Crop, project_root,
-                                   inputData = NULL) {
-  
+check_and_get_ISDA_RDS <- function(
+    country, useCaseName, Crop, project_root, Soil_source = "ISRIC",
+    inputData = NULL, datasourcing_path = "~/agwise-datasourcing/dataops/datasourcing"
+                                   ) {
+  if (Soil_source == "ISRIC") {
+    message("Skipping producing ISDA files.")
+    return(invisible(NULL))
+  }
   inputData <- load_or_generate_inputData(
     country = country, useCaseName = useCaseName, Crop = Crop, 
     project_root = project_root, inputData = NULL)
@@ -624,9 +651,10 @@ check_and_get_ISDA_RDS <- function(country, useCaseName, Crop, project_root,
   for (prov in provinces) {
     
     # Build general path
-    general_pathIn <- file.path(
-      project_usecase_dir(project_root, country, useCaseName),
-      Crop, "result", "geo_4cropModel")
+    general_pathIn <- paste0(
+      datasourcing_path, "/Data/useCase_", country, "_",
+      useCaseName, "/", Crop, "/result/geo_4cropModel"
+    )
     
     # Define the full path for this province
     pathIn <- define_pathIn(general_pathIn, level2 = NA, zone = prov,
@@ -704,16 +732,6 @@ get_ISDA_soilRDS <- function(
   
   countryShp <- geodata::gadm(country, level = 2, path = '.')
   
-  ### This seems redundant based on how the inputData file is constructed
-  # inputData$country = country
-  # dd2 <- raster::extract(countryShp, inputData[, c("lon", "lat")])[, c("NAME_1", "NAME_2")]
-  # inputData$NAME_1 == dd2$NAME_1
-  # inputData$NAME_2 <- dd2$NAME_2
-  
-  ### No need for inputData2
-  # inputData2 <- unique(inputData)[, c("lon", "lat", "NAME_1", "NAME_2", "country")])
-  # inputData2 <- inputData2[complete.cases(inputData2), ]
-  # inputData2$ID <- c(1:nrow(inputData2))
   gpsPoints <- inputData[, c("lon", "lat")]
   gpsPoints$lon <- as.numeric(gpsPoints$lon)
   gpsPoints$lat <- as.numeric(gpsPoints$lat)
@@ -821,3 +839,100 @@ get_ISDA_soilRDS <- function(
     saveRDS(pointDataSoil_prov, paste0(pathIn, "/ISDA_SoilDEM_PointData_AOI_profile.RDS"))
   }
 }
+
+
+### Find season onset date and suggest planting dates after it ----
+# The rule and its fallback tiers come from onset_rules.csv (onset_rules.R);
+# onset_tiers = NULL uses agwise_default. The search runs from the first day
+# of target_month for search_days days. The saved Date vector carries the
+# rule, tier and tier label as attributes.
+get_agronomic_onset_pdates <- function(
+    Rainfall_i, target_month, pathOUT, n_alternative_pdates = 7, spacing = 7,
+    search_days = 49,
+    i, zone, onset_tiers = NULL) {
+
+  if (is.null(onset_tiers)) onset_tiers <- load_onset_rules("agwise_default")
+
+  df_clean <- Rainfall_i %>%
+    mutate(Date = as.Date(Date)) %>%
+    arrange(Date)
+
+  start_search_date <- df_clean %>%
+    filter(month(Date) == target_month) %>%
+    summarise(Date = min(Date)) %>%
+    pull(Date)
+
+  if (length(start_search_date) == 0 || is.infinite(start_search_date))
+    stop("Cannot find a valid date for the season onset")
+
+  on <- detect_onset(df_clean$RAIN, df_clean$Date, start_search_date, search_days, onset_tiers)
+  if (on$tier > 1) {
+    met <- if (on$label == "window_start") "no tier met; onset set to the search start" else
+      paste0("met tier ", on$tier, " (", on$label, "): ", describe_onset_tier(onset_tiers[on$tier, ]))
+    message("*** zone = ", zone, ", pixel i = ", i, ": primary onset rule (",
+            describe_onset_tier(onset_tiers[1, ]), ") not met; ", met)
+  }
+
+  planting_dates <- on$date + (0:n_alternative_pdates) * spacing
+  attr(planting_dates, "onset_rule") <- onset_tiers$rule[1]
+  attr(planting_dates, "onset_tier") <- on$tier
+  attr(planting_dates, "onset_tier_label") <- on$label
+
+  output_path <- file.path(pathOUT, "onset_planting_dates.RDS")
+  saveRDS(planting_dates, file = output_path)
+}
+
+
+### Merge all planting dates derived from onset into a single file ---
+combine_planting_dates_list <- function(base_path) {
+  # Find all target RDS files
+  file_paths <- list.files(
+    path = base_path, 
+    pattern = "^onset_planting_dates\\.RDS$", 
+    recursive = TRUE, 
+    full.names = TRUE
+  )
+  
+  if (length(file_paths) == 0) {
+    stop("No 'onset_planting_dates.RDS' files found.")
+  }
+  
+  message(paste("Found", length(file_paths), "files. Creating list-column dataset..."))
+  
+  # Helper function to extract metadata and store the dates as a nested list
+  process_single_file <- function(path) {
+    dates_vector <- readRDS(path)
+    
+    # Split the path to extract metadata
+    path_parts <- str_split(path, "/")[[1]]
+    total_parts <- length(path_parts)
+    
+    pixel_raw   <- path_parts[total_parts - 1]  # e.g., "EXTE0001"
+    zone_name   <- path_parts[total_parts - 2]  # e.g., "Amajyaruguru"
+    variety_name <- path_parts[total_parts - 3]  # e.g., "999993"
+    
+    pixel_numeric <- as.integer(str_remove_all(pixel_raw, "[^0-9]"))  # e.g., 1
+    
+    # Create a nested list-column
+    row_data <- tibble(
+      variety = variety_name,
+      zone    = zone_name,
+      i       = pixel_numeric,
+      planting_dates = list(dates_vector)
+    )
+    
+    return(row_data)
+  }
+  
+  # Map and bind
+  combined_data <- map_dfr(file_paths, process_single_file)
+  
+  # Save to base path
+  output_file <- file.path(base_path, "all_onset_planting_dates.RDS")
+  saveRDS(combined_data, file = output_file)
+  
+  message(paste("Dataset of season-onset planting dates saved to:", output_file))
+  return(combined_data)
+}
+
+

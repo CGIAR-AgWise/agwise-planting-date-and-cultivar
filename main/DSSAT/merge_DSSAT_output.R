@@ -1,33 +1,91 @@
+###############################################################################
 # Script: merge_DSSAT_output.R
 # Purpose: Merge DSSAT simulation outputs for multiple locations.
 #
-# Author: Jemal S. Ahmed
-# Email: jemal.ahmed@cgiar.org
+# Authors: Alvaro Carmona-Cabrero, Jemal S. Ahmed (jemal.ahmed@cgiar.org), P. Moreno, A. Sila, S. Mkuhlani, E. Bendito Garcia
 # Institution: Alliance of Bioversity International and CIAT (CGIAR)
-# Date: 2026-05-29
+# Date: 2026-07-09
+###############################################################################
 
-# Introduction: 
-# This script allows Merge output of the DSSAT simulations for diverse locations
-# Authors: A. Carmona-Cabrero, P.Moreno, , L. Leroux A. Sila, S. Mkuhlani, E.Bendito Garcia 
-# Modified Author: Jemal S. Ahmed
-# Credentials : SFP & CASP 2026
-# Email: jemal.ahmed@cgiar.org
-# Institution: Alliance of Bioversity International and CIAT (CGIAR)
-# Last modified Date: 2026-05-29
 
-#################################################################################################################
-## sourcing required packages
-#################################################################################################################
-packages_required <- c(
-  "DSSAT", "mgsub", "tidyverse", "future.apply", "future", "furrr")
+prepare_data_to_save <- function(results_df, project_root, country, useCaseName, Crop,
+                                 complete_usecase) {
+  path.to.temdata <- check_dssat_temdata_path(project_root = project_root)
+  
+  cul_file <- DSSAT::read_cul(file.path(
+    path.to.temdata, paste0(complete_usecase$geneticfiles, '.CUL')))
 
-# check and install packages that are not yet installed
-installed_packages <- packages_required %in% rownames(installed.packages())
-if(any(installed_packages == FALSE)){
-  install.packages(packages_required[!installed_packages])}
+  # Cultivar-name column header isn't standardized across crop models
+  # (VRNAME for Maize, VAR-NAME for Potato/Wheat) - select positionally.
+  var_map <- cul_file %>%
+    select(1, 2) %>%
+    deframe()
+  
+  # Cultivar naming isn't consistent across crop genetic files or countries:
+  # Rwanda's Maize varieties are prefixed with the full country name
+  # (RWANDA_SHORT); Rwanda's Potato/Wheat are suffixed with the ISO2 code
+  # (SHORT_RW); Kenya's Maize are suffixed with the full country name
+  # (SHORT_KENYA); Malawi/Zambia/Mozambique's Maize share one regional block
+  # suffixed "_ZB" (SHORT_ZB) - not any of those countries' own ISO2 code, so
+  # stripping a country-derived prefix/suffix pattern (the previous approach)
+  # missed this case entirely, leaving "Short_zb" etc. in the data, which
+  # then read as NA wherever downstream code factors Cultivar to the
+  # canonical c("Short","Medium","Long","Longer") levels (e.g. the
+  # planting-date/yield gradient plots). Nigeria's Maize names its middle
+  # cultivar "AVERAGE" rather than "MEDIUM" - same maturity class, different
+  # word - so it's mapped to "Medium" explicitly below rather than being left
+  # as an unrecognized "Average" that those same hardcoded levels would drop.
+  #
+  # Every convention observed always embeds one of the four canonical
+  # maturity-class words somewhere in the name, regardless of which
+  # country/region tag surrounds it - so extract that word directly instead
+  # of guessing at the tag. "Longer" is checked before "Long" so a Longer
+  # cultivar doesn't get truncated to "Long" via a substring match.
+  results_df <- results_df %>%
+    mutate(Cultivar = unname(var_map[as.character(Variety)])) %>%
+    mutate(Cultivar = dplyr::case_when(
+      grepl("LONGER", Cultivar, ignore.case = TRUE) ~ "Longer",
+      grepl("LONG", Cultivar, ignore.case = TRUE) ~ "Long",
+      grepl("MEDIUM", Cultivar, ignore.case = TRUE) ~ "Medium",
+      grepl("AVERAGE", Cultivar, ignore.case = TRUE) ~ "Medium",
+      grepl("SHORT", Cultivar, ignore.case = TRUE) ~ "Short",
+      TRUE ~ str_to_title(Cultivar)
+    ))
+  return(results_df)
+}
 
-# load required packages
-invisible(lapply(packages_required, library, character.only = TRUE))
+
+# Fertilizer treatment label and total N/P/K rates, parsed from TNAM
+# ("<label> <n>th pd"). NA for runs without a fertilizer mode.
+add_fertilizer_columns <- function(results_df, complete_usecase) {
+  if (nrow(results_df) == 0) return(results_df)
+  pd_suffix <- " \\d+(st|nd|rd|th) pd$"
+  has_fert <- isTRUE(complete_usecase$fert_grid_search) ||
+    isTRUE(complete_usecase$fert_factorial_preset)
+  results_df$Fert_treatment <- if (has_fert) {
+    ifelse(grepl(pd_suffix, results_df$TNAM), sub(pd_suffix, "", results_df$TNAM), NA_character_)
+  } else {
+    NA_character_
+  }
+
+  if (isTRUE(complete_usecase$fert_grid_search)) {
+    rates <- stringr::str_match(
+      results_df$Fert_treatment, "^N([0-9.]+)P([0-9.]+)K([0-9.]+)$")
+    results_df$FAMN <- as.numeric(rates[, 2])
+    results_df$FAMP <- as.numeric(rates[, 3])
+    results_df$FAMK <- as.numeric(rates[, 4])
+  } else if (isTRUE(complete_usecase$fert_factorial_preset)) {
+    totals <- complete_usecase$fert_treatments_df %>%
+      dplyr::group_by(Fert_treatment = FERNAME) %>%
+      dplyr::summarise(
+        FAMN = sum(FAMN), FAMP = sum(FAMP), FAMK = sum(FAMK),
+        dplyr::across(dplyr::any_of("cost"), ~ sum(.x, na.rm = TRUE)),
+        .groups = "drop")
+    results_df <- dplyr::left_join(results_df, totals, by = "Fert_treatment")
+  }
+  results_df
+}
+
 
 #' @param country country name
 #' @param useCaseName use case name  name
@@ -44,12 +102,9 @@ invisible(lapply(packages_required, library, character.only = TRUE))
 #' @examples merge_DSSAT_output(country="Rwanda", useCaseName="RAB",Crop="Maize",varietyids=c("890011","890012"), zone_folder=T, level2_folder=F)
 
 merge_DSSAT_output <- function(
-    country, useCaseName, Crop, project_root, Soil_source, AOI = F,
-    season = NULL, varietyids, zone_folder = T, level2_folder = F) {
+    complete_usecase, country, useCaseName, Crop, project_root, Soil_source, AOI = F,
+    season = NULL, varietyids, zone_folder = T, level2_folder = F, save = TRUE) {
   
-  if (!exists("project_usecase_dir", mode = "function")) {
-    source(file.path(project_root, "main", "DSSAT", "common_helpers.R"))
-  }
   usecase_dir <- project_usecase_dir(project_root, country, useCaseName)
   all_results <- data.frame()
   for (varietyid in varietyids) {
@@ -77,9 +132,27 @@ merge_DSSAT_output <- function(
     results <- future_map_dfr(a, function(.x) {
       tryCatch({
         file <- read_output(.x)
-        file <- file[, c("XLAT", "LONG", "TRNO", "TNAM", "PDAT","ADAT","MDAT", 
-                         "HDAT", "CWAM", "HWAH", "CNAM", "GNAM", "NDCH", 
-                         "TMAXA", "TMINA", "SRADA", "PRCP", "ETCP", "ESCP", "CRST")]
+
+        # Work around a bug in DSSAT::read_output()'s internal (unexported)
+        # convert_to_date(): after parsing a date, it subtracts 100 years from
+        # it whenever the result is later than Sys.time(), assuming the value
+        # came from an ambiguous 2-digit-year (YYDDD) rollover. This misfires
+        # for genuine future dates within the current forecast run (e.g. a
+        # 2026 season processed mid-2026 with planting dates later in 2026),
+        # turning 2026 into 1926. Undo that shift here on the affected columns.
+        date_cols <- intersect(c("PDAT", "ADAT", "MDAT", "HDAT"), names(file))
+        for (col in date_cols) {
+          if (inherits(file[[col]], "POSIXct")) {
+            shifted <- !is.na(file[[col]]) & file[[col]] < as.POSIXct("2000-01-01", tz = "UTC")
+            file[[col]][shifted] <- file[[col]][shifted] + lubridate::years(100)
+          }
+        }
+
+        # NICM (N applied) kept when present, to check fertilizer runs
+        file <- file[, c("XLAT", "LONG", "TRNO", "TNAM", "PDAT","ADAT","MDAT",
+                         "HDAT", "CWAM", "HWAH", "CNAM", "GNAM", "NDCH",
+                         "TMAXA", "TMINA", "SRADA", "PRCP", "ETCP", "ESCP", "CRST",
+                         intersect("NICM", names(file)))]
         file$file_name <- .x
         file$WUE <- file$HWAH / file$PRCP
         
@@ -124,6 +197,13 @@ merge_DSSAT_output <- function(
     all_results <- bind_rows(all_results, results)
   }
   
+  all_results <- prepare_data_to_save(
+    all_results, project_root, country, useCaseName, Crop, complete_usecase)
+  all_results <- add_fertilizer_columns(all_results, complete_usecase)
+  all_results <- add_onset_dates(all_results)
+  # save = FALSE: the caller saves (e.g. one file per ensemble member)
+  if (!save) return(all_results)
+  
   if (AOI) {
     dir_path <- file.path(usecase_dir, Crop, "result", "DSSAT", "AOI")
   } else {
@@ -150,4 +230,5 @@ merge_DSSAT_output <- function(
                Crop, "_fieldData_season_", season, ".RDS")))
   }
   
+  return(all_results)
 }

@@ -1,702 +1,264 @@
 # AgWISE Planting Date and Cultivar Pipeline
 
-AgWISE pipeline for preparing seasonal climate forecast data, applying daily
-bias correction, and generating DSSAT-ready weather and soil inputs for
-planting date and cultivar advisory workflows.
+AgWISE pipeline that recommends **planting dates and cultivars** from a
+seasonal climate forecast. For every site on a grid covering a country's
+zones, it simulates crop yield with the DSSAT crop model across a range of
+planting dates and cultivars, driven by a bias-corrected SEAS5 seasonal
+forecast, then ranks the options and produces maps, tables and a dashboard.
 
-The project is designed to be reusable across countries, zones, crops, and
-local implementation partners. Country-specific settings are stored in YAML
-configuration files, while the forecast and DSSAT processing logic remains in a
-shared production codebase.
+Each country/crop/season is a **use case**, described by one YAML file under
+`usecases/configs/`. You run a use case; you don't edit code.
 
-## Overview
-
-The pipeline connects climate forecast processing with DSSAT crop-model input
-preparation.
+## How the pipeline works
 
 ```text
-Use-case YAML config
-  -> Forecast configuration
-  -> ECMWF forecast and hindcast download
-  -> Daily bias correction
-  -> DSSAT handoff files
-  -> DSSAT weather and soil files
+usecases/configs/<ISO3>/<use_case>.yml
+  -> usecases/run_usecase.R                  reads the YAML
+  -> main/DSSAT/run_dssat_pipeline.R
+       1. agwise-data CLI (data_sourcing)    site grid per zone; SEAS5 forecast
+                                             download (CDS); bias correction
+                                             against 1993-2016 observations;
+                                             soil (SoilGrids) and elevation;
+                                             writes DSSAT weather + soil files
+       2. import + planting dates            per site: first planting date from
+                                             rainfall onset or a table, plus
+                                             weekly alternatives
+       3. DSSAT experiment files (FILEX)     planting dates x cultivars
+       4. DSSAT-CSM 4.8 runs                 one per site (and per forecast
+                                             member with ensemble_members)
+       5. merge, rank, export                top planting date/cultivar per
+                                             site: CSV, NetCDF, maps, dashboard
 ```
 
-The final output is daily climate data in a format suitable for DSSAT crop
-model simulations.
+Weather, forecast and soil data all come from the **`agwise-data` CLI**, the
+Python package in the sibling `data_sourcing` repository. This repository
+calls it as a command-line program (`main/DSSAT/run_datasourcing_export.R`)
+and does everything DSSAT-related itself.
 
-Core forecast variables:
+Key points:
+
+- **Forecast initialization** = season start minus `lead_months` (e.g. season
+  starting 1 October with `lead_months: 1` uses the September forecast).
+- **Lead-0 spin-up**: with `lead_months: 0` the forecast starts on the
+  planting-season start date, so the previous month's forecast is prepended
+  to each site's weather as a spin-up period (taken from an existing export,
+  or generated - which also needs that month's hindcasts).
+- **Bias correction** uses 1993-2016 as calibration period: SEAS5 hindcasts
+  vs. CHIRPS v3 rainfall and AgERA5 temperature/radiation.
+- **Ensemble**: DSSAT runs on the ensemble-mean forecast by default, or on
+  each of the 51 members (`ensemble_members: true`) with probabilistic
+  recommendations.
+- **Sites** are a regular grid (default 5 km) over each zone; all zones of a
+  use case share one forecast domain, so it is downloaded once.
+- Steps are **resumable**: downloaded data are cached and existing
+  experiment files are reused, so re-running an interrupted use case picks up
+  where it stopped.
+
+Modelling assumptions and hardcoded coefficients are listed in
+`docs/ASSUMPTIONS.md`.
+
+## Repository structure
 
 ```text
-PRCP  daily rainfall, mm day-1
-TMAX  daily maximum temperature, degC
-TMIN  daily minimum temperature, degC
-SRAD  daily solar radiation, MJ m-2 day-1
-```
-
-## Key Features
-
-- Country-agnostic use-case configuration.
-- One-month forecast lead time before crop season start.
-- Multi-country and single-country execution modes.
-- RStudio-friendly Kenya example workflow.
-- Daily bias correction for forecast variables.
-- Proper ECMWF de-accumulation and unit conversion for DSSAT.
-- Parallel processing support through `n_cores`.
-- DSSAT weather and soil file preparation.
-- Organized data folders for country data, shared geodata, and use-case files.
-- Legacy and unused files separated into archive folders.
-
-## Repository Structure
-
-```text
-main/
-  Forecast/                  Forecast download, configuration, bias correction,
-                             and DSSAT handoff preparation
-  DSSAT/                     DSSAT weather and soil file preparation scripts
-
 usecases/
-  configs/                   YAML files for country/crop use cases
-  run_usecase.R              Generic runner for one YAML use case
-  run_multi_country.R        Generic runner for multiple YAML use cases
-  create_usecase_config.R    Helper for creating new YAML configs
-  *_forecast.R               Country wrapper scripts
-  07_kenya_*_rstudio*.R      Step-by-step Kenya RStudio workflow
+  configs/<ISO3>/*.yml      One YAML file per use case (the only thing you edit)
+  inputs/                   Input tables used by configs (e.g. planting dates)
+  run_usecase.R             Runs one use case: Rscript usecases/run_usecase.R <yml>
+  run_multi_country.R       Runs every config under configs/
+  00_usecase_helpers.R      YAML reading and dispatch used by the runners
 
-data/
-  countries/                 Country-specific forecast workspaces
-  global/                    Shared soil and geospatial inputs
-  usecases/                  DSSAT templates and generated crop-model files
-  archive/                   Archived legacy, stale, or metadata files
+main/
+  DSSAT/                    The pipeline: data_sourcing export, FILEX creation,
+                            DSSAT runs, merging, ranking, plots
+  dashboard/                HTML dashboard template, Shiny apps and the scripts
+                            that build their data stores
+  Kvuno/                    Convert results to the Kvuno upload format
+  azure_blob/               Stage/upload the data cache to Azure Blob
 
-tests/                       Smoke and validation checks
-archive/                     Archived legacy scripts and unused code
+Landing/
+  DSSAT/                    DSSAT cultivar/ecotype/species files and FILEX
+                            templates, including project-specific cultivars
+  crop_masks/               Crop masks used to filter results
+
+docs/ASSUMPTIONS.md         Modelling assumptions and coefficients
 ```
 
-## Data Organization
+The previous R forecast workflow (`main/Forecast`), the remote-sensing
+helpers (`main/RS`) and the numbered example scripts were moved out of the
+repository; they remain in the git history.
 
-Country forecast data are stored by ISO3 country code.
+Use cases write everything under `data/usecases/useCase_<Country>_<use_case_name>/<Crop>/`:
 
 ```text
-data/countries/<ISO3>/
-  config/
-    <ISO3>_config_agwise.json
-  observations/
-  forecast/
-    raw/
-    bias_corrected/
-    geo_4cropModel/
-    dssat_handoff/
-    dssat_weather/
-    extremes/
-    Onset_DoY/
-    logs/
-    diagnostics/
-    manifests/
+transform/DSSAT/AOI/<varietyid>/<zone>/EXTE####/   DSSAT inputs/outputs per site
+result/DSSAT/AOI/                                  final results
+dssat.expfile.log, dssat.exec.log                  per-site progress/skip logs
 ```
 
-DSSAT use-case data are stored separately from country-wide climate data.
+## Use cases
+
+Production use cases (all inputs are commented in the files):
 
 ```text
-data/usecases/
-  useCase_<Country>_<UseCaseName>/
-    <Crop>/
-      DSSAT/
-      Landing/DSSAT/
-      transform/
-      result/
-      data_curation/
+KEN  maize_sep_init
+MOZ  maize_nov_init
+RWA  maize_sep_init
+ZMB  maize_nov_init
+NGA  maize_full_mar, maize_full_apr, maize_full_jun, maize_full_jul
+MWI  maize_members_nov_govdates_2cult_drystart_wt_soilnp   (51 members)
+     maize_mean_nov_govdates_2cult_drystart_wt_soilnp      (ensemble mean)
 ```
 
-Shared soil and geospatial data are stored under:
+Development configs can be kept in `usecases/configs_dev/` (gitignored).
+
+### YAML configuration
+
+Required fields:
 
 ```text
-data/global/
-  soil/
-  admin_boundaries/
+name                              Human-readable description
+country_code / country_name       ISO3 code / name (name is used to find admin
+                                  boundaries and in output folder names)
+use_case_name                     Short scenario name, used in folder names
+crop                              Maize, Soybean, Potato, Wheat or Cassava
+zones                             Admin level-1 units to simulate
+season_start_month/_day           Start of the planting season
+season_year                       Year of the season
+lead_months                       Forecast initialization = season start - this
+varietyids                        DSSAT cultivar IDs (from Landing/DSSAT/*.CUL)
+skip_weather_soil_creation        Must be true (agwise-data path)
+generate_dssat_via_datasourcing   true = run agwise-data to create the DSSAT
+                                  weather/soil files if not already present
 ```
 
-Traceability files:
+Optional fields (defaults in `main/DSSAT/run_dssat_pipeline.R`,
+`load_dssat_defaults()`):
 
 ```text
-data/COUNTRY_DATA_MANIFEST.csv
-data/USECASE_DATA_MANIFEST.csv
+resolution_km          Site grid spacing, km (default 5; 10 = ~4x fewer sites)
+build_dashboard        Render the HTML dashboard at the end (default true)
+reuse_existing_filex   Reuse existing experiment files on re-runs (default true;
+                       set false after a newer forecast is released)
+use_crop_mask          Restrict results to cropland (default false)
+ensemble_members       Run DSSAT on each forecast member (default false)
+planting_dates_file    CSV with a first planting date per point, used instead
+                       of onset detection (with planting_dates_column)
+onset_rule             Onset rule from main/DSSAT/onset_rules.csv
+                       (agwise_default or dccms)
+bc_obs_window          season = calibrate the bias correction on season months
+bc_wet_threshold       Per-zone wet-day threshold (mm) before bias correction
+index_soilwat          Initial soil water: 0 = wilting point (default),
+                       1 = field capacity
+simulate_N, simulate_P Soil N / P balance without fertilizer
+dssat_model            DSSAT model code when it differs from the cultivar
+                       file prefix (e.g. CSCER for Wheat)
 ```
 
-## Requirements
-
-The full production workflow requires R, Python, Java support for `loadeR.java`,
-and access to the Copernicus Climate Data Store API.
-
-### R packages
-
-The forecast workflow uses packages including:
+Fertilizer (at most one mode on):
 
 ```text
-loadeR.java
-geodata
-jsonlite
-ncdf4
-loadeR
-transformeR
-downscaleR
-loadeR.2nc
-visualizeR
-parallel
-terra
-gridExtra
-grid
-RColorBrewer
+simple_fertilizer       Use the FILEX template's own preset fertilizer
+fert_grid_search        NPK rate factorial: fert_N_rates, fert_P_rates,
+                        fert_K_rates, fert_application_dap (days after planting)
+fert_factorial_preset   Run every treatment in fert_treatments_file (CSV, see
+                        Landing/DSSAT/fertilizer/)
+crop_price              Optional; ranks treatments by net return
+soil_p_raster           Soil P raster added to the FILEX when a fertilizer mode
+                        or simulate_P is on (default: CGLabs path)
 ```
 
-The DSSAT workflow also uses standard R data handling and geospatial packages
-loaded by the scripts in `main/DSSAT/`.
+The YAML reader in this repo is minimal: use only `key: value` lines,
+`  - item` lists as above and `# comments`.
 
-### Python packages
+To add a use case, see `usecases/README.md`. New cultivars must exist in the
+cultivar file under `Landing/DSSAT/` (e.g. `MZCER048.CUL`).
 
-The ECMWF/CDS download workflow uses packages including:
+## New to running R scripts from a terminal?
+
+Everything in this README is run from a **terminal** (a command-line window),
+not by clicking "Run" in RStudio's script editor. If you're an RStudio user
+and haven't done this before:
+
+1. In RStudio, open the **Terminal** tab (next to the Console tab), or open
+   any terminal application and `cd` into this repository's folder.
+2. Every gray code block below starting with `Rscript ...` is a single
+   command you type (or copy-paste) into that terminal and press Enter.
+   `Rscript` is R's own command-line tool for running a `.R` file outside of
+   RStudio - it's the same R engine, just started from the terminal instead
+   of by clicking a "Run" button.
+3. Words starting with `--` (e.g. `--dry-run`) are called
+   **flags** or **options** - they're extra instructions you can add after
+   the script name to change how it behaves.
+4. A **YAML file** (`.yml`) is a plain-text settings file - every use case's
+   country, crop, zones, season dates, etc. live in one, and you can open and
+   edit it in any text editor (including RStudio).
+
+If a command below fails with something like `command not found`, it usually
+means the terminal isn't in the repository folder yet - `cd` into it first.
+
+## Running
+
+Requirements:
+
+- **R** (4.5) with the packages in `main/DSSAT/00_load_packages.R` (DSSAT,
+  tidyverse, terra, sf, future/furrr, geodata, ... plus rmarkdown, plotly,
+  leaflet, DT for the dashboard).
+- **DSSAT-CSM 4.8.1.40** installed at `/opt/DSSAT/v4.8.1.40/` (path set in
+  `main/DSSAT/dssat_exec.R`), with the project cultivars from
+  `Landing/DSSAT/*.CUL/.ECO/.SPE` appended to its `Genotype/` files.
+- **The `agwise-data` CLI** from the `data_sourcing` repository, installed in
+  its own Python environment.
+- **A CDS API key** for the forecast download (`~/.cdsapirc`, or the
+  `CDSAPI_URL`/`CDSAPI_KEY` environment variables).
+
+Environment variables (defaults point to the CGLabs installation):
 
 ```text
-cdsapi
-xarray
-pandas
-numpy
-dask
-netCDF4
-h5netcdf
-rioxarray
-requests
-tqdm
-matplotlib
-cartopy
+AGWISE_DATA_BIN            Path to the agwise-data executable
+AGWISE_N_CORES             Max parallel workers for DSSAT steps
+AGWISE_MEM_LIMIT_GB        Memory available, if it can't be detected
+AGWISE_TMPDIR              Scratch folder for temporary files
+AGWISE_DATA_ROOT           agwise-data cache root (read by agwise-data)
+AGWISE_LOCAL_ROOT          Local raw-data tree, if available (read by agwise-data)
 ```
 
-The default Python executable in the current use-case configs is:
-
-```text
-/opt/anaconda3/envs/WASS2S/bin/python
-```
-
-Override this path with `--py-path` if needed.
-
-## Quick Start
-
-Always begin with a dry run. A dry run prints the command that would be
-executed and checks the configuration wiring without downloading or processing
-forecast data.
+Run a use case (check the configuration first with `--dry-run`):
 
 ```bash
-Rscript usecases/run_usecase.R usecases/configs/KEN/maize_example.yml --dry-run
+Rscript usecases/run_usecase.R usecases/configs/RWA/maize_sep_init.yml --dry-run
+Rscript usecases/run_usecase.R usecases/configs/RWA/maize_sep_init.yml
 ```
 
-Run the Kenya use case:
-
-```bash
-Rscript usecases/run_usecase.R usecases/configs/KEN/maize_example.yml
-```
-
-Run all configured country use cases:
-
-```bash
-Rscript usecases/run_multi_country.R
-```
-
-Preview all configured country use cases:
-
-```bash
-Rscript usecases/run_multi_country.R --dry-run
-```
-
-Run the Kenya wrapper script:
-
-```bash
-Rscript usecases/06_kenya_maize_example_forecast.R --dry-run
-```
-
-## Kenya RStudio Workflow
-
-The Kenya example includes a step-by-step script for users who prefer running
-the workflow from RStudio:
-
-```text
-usecases/07_kenya_maize_example_workflow.R
-```
-
-This script demonstrates how to:
-
-- Define the country, crop, zone, season, and forecast lead time.
-- Set the CDS bounding box in `North, West, South, East` order.
-- Read available DSSAT variety options from the template file.
-- Select a DSSAT variety.
-- Create or update the YAML configuration.
-- Run the forecast pipeline.
-- Optionally prepare DSSAT weather and soil files.
-
-The script is controlled by:
-
-```r
-RUN_MODE <- "dry_run"
-RUN_MODE <- "forecast"
-RUN_MODE <- "forecast_and_dssat_files"
-```
-
-Recommended RStudio workflow:
-
-1. Open `usecases/07_kenya_maize_example_workflow.R`.
-2. Keep `RUN_MODE <- "dry_run"` for the first run.
-3. Check the printed command, extent, zone, and selected variety.
-4. Change to `RUN_MODE <- "forecast"` when CDS credentials and dependencies
-   are ready.
-5. Change to `RUN_MODE <- "forecast_and_dssat_files"` after DSSAT handoff files
-   exist and weather/soil files are needed.
-
-Current Kenya example:
-
-```text
-country_code: KEN
-country_name: Kenya
-use_case_name: Example
-crop: Maize
-zones: Kisumu
-season_start_month: 10
-season_start_day: 1
-season_year: 2025
-season_length_months: 3
-lead_months: 1
-varietyid: 999993
-```
-
-Current DSSAT variety option in the Kenya template:
-
-```text
-999993  SHORT_KENYA
-```
-
-## Active Use Cases
-
-Current YAML configurations:
-
-```text
-usecases/configs/KEN/maize_example.yml
-usecases/configs/RWA/maize_rab.yml
-usecases/configs/ETH/maize_national.yml
-usecases/configs/GHA/maize_national.yml
-usecases/configs/MWI/maize_national.yml
-```
-
-Current wrapper scripts:
-
-```text
-usecases/01_rwanda_maize_forecast.R
-usecases/02_ethiopia_maize_forecast.R
-usecases/03_ghana_maize_forecast.R
-usecases/04_malawi_maize_forecast.R
-usecases/05_multi_country_maize_forecast.R
-usecases/06_kenya_maize_example_forecast.R
-usecases/07_kenya_maize_example_workflow.R
-```
-
-The wrapper scripts call the same YAML-driven runner. They are provided for
-convenience and for country teams that prefer one script per scenario.
-
-## YAML Configuration
-
-A YAML config is the source of truth for each use case.
-
-Example:
-
-```yaml
-name: Kenya maize example seasonal forecast to DSSAT
-country_code: KEN
-country_name: Kenya
-use_case_name: Example
-crop: Maize
-zones:
-  - Kisumu
-season_start_month: 10
-season_start_day: 1
-season_year: 2025
-season_length_months: 3
-lead_months: 1
-n_cores: 4
-variables:
-  - PRCP
-  - TMAX
-  - TMIN
-  - SRAD
-manual_extent: true
-extent:
-  - 5.57
-  - 33.40
-  - -5.23
-  - 42.43
-skip_dssat: false
-create_dssat_weather_files: true
-varietyid: 999993
-```
-
-Field guide:
-
-```text
-name                         Human-readable use-case name
-country_code                 ISO3 country code
-country_name                 Country name used in DSSAT folder names
-use_case_name                Local partner or scenario name
-crop                         Crop folder name
-zones                        Zone names to process
-season_start_month           Crop season start month
-season_start_day             Crop season start day
-season_year                  Crop season year
-season_length_months         Number of crop-season months
-lead_months                  Forecast lead time before season start
-n_cores                      CPU cores for bias correction
-variables                    Variables to bias-correct and export
-manual_extent                TRUE when using a manual CDS bounding box
-extent                       North, West, South, East
-skip_dssat                   TRUE to skip DSSAT handoff preparation
-create_dssat_weather_files   TRUE to create WTH/SOL files after handoff
-varietyid                    DSSAT cultivar/variety code
-```
-
-## Creating a New Country or Crop Use Case
-
-New countries are added from `usecases/` only. Do not edit scripts in
-`main/Forecast/` or `main/DSSAT/`; those are shared production engines.
-
-Create a new YAML config, folder scaffold, and optional wrapper script with:
-
-```bash
-Rscript usecases/create_usecase_config.R \
-  --country TZA \
-  --country-name Tanzania \
-  --use-case National \
-  --crop Maize \
-  --zones Arusha,Dodoma \
-  --season-start-month 11 \
-  --season-start-day 1 \
-  --season-year 2026 \
-  --season-length-months 4 \
-  --lead-months 1 \
-  --n-cores 4 \
-  --extent -1.234,29.123,-11.222,40.987 \
-  --varietyid 999993
-```
-
-The creator validates the config, expands the CDS bounding box outward to the
-nearest `0.01` degree, writes:
-
-```text
-usecases/configs/<ISO3>/<crop_usecase>.yml
-usecases/<country>_<crop>_<usecase>_forecast.R
-```
-
-and prepares the folder scaffold:
-
-```text
-data/countries/<ISO3>/
-data/usecases/useCase_<Country>_<UseCaseName>/<Crop>/DSSAT/
-```
-
-Run the generated use case without editing main scripts:
-
-```bash
-Rscript usecases/run_usecase.R usecases/configs/TZA/maize_national.yml --dry-run --n-cores 4
-Rscript usecases/run_usecase.R usecases/configs/TZA/maize_national.yml --n-cores 4
-```
-
-or use the generated wrapper:
-
-```bash
-Rscript usecases/tanzania_maize_national_forecast.R --dry-run --n-cores 4
-```
-
-Minimum adaptation checklist:
-
-1. Choose country ISO3, country name, use-case name, crop, and zones.
-2. Create the YAML with `usecases/create_usecase_config.R`.
-3. Confirm the CDS extent uses `North, West, South, East`.
-4. Start with `--dry-run`.
-5. Run the forecast and bias correction.
-6. Inspect forecast logs and output folders.
-7. Confirm DSSAT handoff RDS files were created.
-8. Add DSSAT templates under `data/usecases/.../DSSAT/` before enabling WTH/SOL formatting.
-9. Add local cultivar rows to the DSSAT template CSV.
-10. Set `create_dssat_weather_files: true` or use `--format-zones` when WTH and SOL files are needed.
-
-## One-Month Forecast Lead Time
-
-The user provides the crop season start date. The pipeline derives the forecast
-initialization date by subtracting `lead_months`.
-
-Example:
-
-```text
-season_start_month: 10
-season_start_day: 1
-season_year: 2025
-lead_months: 1
-```
-
-This means:
-
-```text
-Crop season starts:       2025-10-01
-Forecast initialization:  2025-09-01
-```
-
-If the crop season starts in January, the forecast initialization rolls back
-into the previous calendar year.
-
-## Forecast and Bias Correction
-
-The main forecast runner is:
-
-```text
-main/Forecast/run_forecast_to_dssat.R
-```
-
-It calls the forecast setup, download, bias-correction, and DSSAT handoff
-scripts.
-
-Lower-level forecast command example:
-
-```bash
-Rscript main/Forecast/run_forecast_to_dssat.R \
-  --country KEN \
-  --season-start-month 10 \
-  --season-start-day 1 \
-  --season-year 2025 \
-  --season-length-months 3 \
-  --lead-months 1 \
-  --n-cores 4 \
-  --variables PRCP,TMAX,TMIN,SRAD \
-  --manual-extent \
-  --extent 5.57,33.40,-5.23,42.43
-```
-
-Bias-corrected NetCDF outputs are written to:
-
-```text
-data/countries/<ISO3>/forecast/bias_corrected/
-```
-
-DSSAT handoff outputs are written to:
-
-```text
-data/countries/<ISO3>/forecast/dssat_handoff/
-```
-
-## DSSAT Handoff and Formatting
-
-The forecast bridge writes handoff files such as:
-
-```text
-Rainfall_Season_1_PointData_AOI.RDS
-temperatureMax_Season_1_PointData_AOI.RDS
-temperatureMin_Season_1_PointData_AOI.RDS
-solarRadiation_Season_1_PointData_AOI.RDS
-SoilDEM_PointData_AOI_profile.RDS
-manifest.csv
-```
-
-The DSSAT formatting script is:
-
-```text
-main/DSSAT/readGeo_CM_zone.R
-```
-
-To create DSSAT WTH and SOL files after the handoff exists, set this in the
-YAML config:
-
-```yaml
-create_dssat_weather_files: true
-```
-
-or run:
-
-```bash
-Rscript usecases/run_usecase.R usecases/configs/KEN/maize_example.yml --format-zones
-```
-
-Generated DSSAT files are written under the matching use-case folder in:
-
-```text
-data/usecases/useCase_<Country>_<UseCaseName>/<Crop>/
-```
-
-## Expected DSSAT Weather Variables
-
-DSSAT weather files should contain daily rows with crop-model-ready units.
-
-```text
-DATE  daily date
-SRAD  solar radiation, MJ m-2 day-1
-TMAX  maximum temperature, degC
-TMIN  minimum temperature, degC
-RAIN  rainfall, mm day-1
-```
-
-Forecast periods can cross calendar years. Outputs should use the available
-forecast dates and should not be truncated at December 31.
-
-## Parallel Processing
-
-Set CPU cores in YAML:
-
-```yaml
-n_cores: 4
-```
-
-or override from the command line:
-
-```bash
-Rscript usecases/run_usecase.R usecases/configs/KEN/maize_example.yml --n-cores 8
-```
-
-Suggested starting points:
-
-```text
-Laptop or small VM:      2 to 4 cores
-Workstation:             4 to 8 cores
-Large server/HPC node:   8 or more cores after memory testing
-```
-
-## Quality Control Checklist
-
-After running the pipeline, confirm:
-
-- Country config exists under `data/countries/<ISO3>/config/`.
-- Raw forecast and hindcast files exist under `forecast/raw/`.
-- Bias-corrected files exist under `forecast/bias_corrected/`.
-- DSSAT handoff RDS files exist under `forecast/dssat_handoff/`.
-- `manifest.csv` lists the expected zones.
-- RAIN values are daily totals, not cumulative totals.
-- TMAX is generally greater than or equal to TMIN.
-- WTH files contain daily rows for the expected forecast horizon.
-- Forecast dates are not cut off at the end of one calendar year.
-- Soil profiles are present and aligned with forecast points.
-- Outputs are under `data/countries/` or `data/usecases/`, not old folders.
-
-## Validation Commands
-
-Parse active R scripts:
-
-```bash
-Rscript -e 'files <- c(list.files("usecases", pattern="[.]R$", full.names=TRUE), list.files("main/Forecast", pattern="[.]R$", full.names=TRUE), list.files("main/DSSAT", pattern="[.]R$", full.names=TRUE), "data/usecases/useCase_Kenya_Example/Maize/DSSAT/config.R"); for (f in files) { parse(f); cat("parse ok:", f, "\n") }'
-```
-
-Compile Python scripts:
-
-```bash
-python3 -m py_compile \
-  main/Forecast/AgWise_download.py \
-  main/Forecast/02_run_agwise_multi_country.py \
-  main/Forecast/config_read.py
-```
-
-Run Kenya dry-run:
-
-```bash
-Rscript usecases/06_kenya_maize_example_forecast.R --dry-run
-```
-
-Run multi-country dry-run:
-
-```bash
-Rscript usecases/05_multi_country_maize_forecast.R --dry-run
-```
-
-Check for old hard-coded active paths:
-
-```bash
-rg -n "Data/useCase_|data/useCase_|/Data/|/home/jovyan|Global_GeoData|geo_4cropModel_forecast|daily_model_data|Observation/|Scripts/generic" \
-  main/Forecast main/DSSAT usecases data -g '!data/archive/**'
-```
-
-No output means the active production path is clean.
+## Results and dashboards
+
+- **Per use case**: `result/DSSAT/AOI/` holds the ranked recommendations
+  (CSV and NetCDF), per-planting-date statistics, maps and a self-contained
+  HTML dashboard (`build_dashboard: true`). Member runs add
+  `result/DSSAT/AOI/members/` (probabilistic outputs and recommendations).
+- **All use cases together**: a Shiny app that browses the results of many
+  countries/crops at once - see `README_shiny_dashboard.md`.
+- **Member runs**: a Shiny app for the 51-member results, plus a static HTML
+  dashboard and a district PDF report per run; see `main/dashboard/README.md`.
+- **Kvuno upload**: `main/Kvuno/prepare_kvuno_upload.R` converts a result
+  file to the Kvuno (kvuno.agwise.org) upload format;
+  `merge_kvuno_uploads_by_crop.R` combines countries per crop.
 
 ## Troubleshooting
 
-### CDS coordinate error
-
-If CDS reports that a coordinate must be a multiple of `0.01`, round or expand
-the bounding box to two decimal places.
-
-Use this order:
-
-```text
-North, West, South, East
-```
-
-Example:
-
-```text
-5.57,33.40,-5.23,42.43
-```
-
-### Rainfall is cumulative
-
-Rainfall should be a daily total. If it grows every day like a cumulative
-curve, raw ECMWF total precipitation was not de-accumulated.
-
-Check:
-
-```text
-RAIN = (current cumulative TP - previous cumulative TP) * 1,000
-```
-
-### DSSAT files are missing
-
-Check:
-
-- `data/countries/<ISO3>/forecast/dssat_handoff/` exists.
-- Expected RDS files are present.
-- The zone name in YAML matches the handoff manifest.
-- `create_dssat_weather_files: true` is set or `--format-zones` is used.
-- DSSAT templates exist under `data/usecases/`.
-
-### Wrong cultivar or variety
-
-Check the DSSAT template CSV under:
-
-```text
-data/usecases/useCase_<Country>_<UseCaseName>/<Crop>/DSSAT/
-```
-
-The pipeline reads cultivar options from `INGENO` and the variety/name column.
-Set the selected cultivar with `varietyid` in the YAML config.
-
-
-## Documentation
-
-Additional documentation:
-
-```text
-data/README.md
-usecases/README.md
-main/Forecast/README.md
-```
-
-Important production scripts:
-
-```text
-main/Forecast/run_forecast_to_dssat.R
-main/Forecast/00_config_function.R
-main/Forecast/02_run_agwise_multi_country.py
-main/Forecast/03_bias_correction_forecast_multiVar.R
-main/Forecast/04_prepare_dssat_geo_inputs.R
-main/Forecast/AgWise_download.py
-main/DSSAT/readGeo_CM_zone.R
-main/DSSAT/helpers_readGeo_CM_zone.R
-usecases/00_usecase_helpers.R
-```
+- **A province shows sites "skipped"** in the `DSSAT-run summary`: DSSAT
+  rejected those sites' inputs (see `ERROR.OUT`/`WARNING.OUT` in the site's
+  `EXTE####` folder and `dssat.exec.log`). A few per province is normal.
+- **CDS errors** (licence, authentication): accept the SEAS5 dataset licence
+  on the CDS website and check the API key.
+- **Wrong or missing cultivar**: the `varietyids` must exist in
+  `Landing/DSSAT/<model>048.CUL` and in the DSSAT `Genotype/` files.
+- **A run was interrupted**: re-run the same command; downloads and finished
+  experiment files are reused.
 
 ## Author
 
 ```text
-Author: Jemal S. Ahmed
-Email: jemal.ahmed@cgiar.org
-Institution: Alliance of Bioversity International and CIAT (CGIAR)
-Date: 2026-05-29
+Authors: Álvaro Carmona-Cabrero, Jemal S. Ahmed
+Email: acarmonacabrero@gmail.com, jemal.ahmed@cgiar.org
+Institution: CGIAR
 ```

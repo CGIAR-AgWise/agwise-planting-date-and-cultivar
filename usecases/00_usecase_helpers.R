@@ -62,7 +62,7 @@ parse_usecase_args <- function(args = commandArgs(trailingOnly = TRUE)) {
 }
 
 strip_yaml_comment <- function(line) {
-  sub("[[:space:]]+#.*$", "", line)
+  sub("(^|[[:space:]]+)#.*$", "", line)
 }
 
 parse_yaml_scalar <- function(value) {
@@ -221,9 +221,15 @@ usecase_runner_args <- function(usecase, cli, repo_root) {
     "--n-cores", as.character(cli[["n-cores"]] %||% usecase$n_cores %||% 1),
     "--variables", as_cli_vars(usecase$variables %||% c("PRCP", "TMAX", "TMIN", "SRAD")),
     "--base-dir", cli[["base-dir"]] %||% file.path(repo_root, "data"),
-    "--py-path", cli[["py-path"]] %||% usecase$py_path %||% "/home/jovyan/.conda-envs/agwise_fcst/bin/python"
+    "--py-path", cli[["py-path"]] %||% usecase$py_path %||% "/home/jovyan/.conda-envs/agwise_fcst/bin/python",
+    "--country-name", usecase$country_name,
+    "--use-case-name", usecase$use_case_name,
+    "--crop", usecase$crop
   )
 
+  if (!is.null(usecase$zones)) {
+    args <- c(args, "--geo-zones", as_cli_vars(usecase$zones))
+  }
   if (isTRUE(usecase$manual_extent)) {
     args <- c(args, "--manual-extent", "--extent", as_cli_vars(usecase$extent))
   }
@@ -248,7 +254,11 @@ run_forecast_usecase <- function(usecase, cli = parse_usecase_args(), repo_root 
   if (isTRUE(cli[["dry-run"]])) return(invisible(args))
 
   tmp_dir <- agwise_tmp_dir()
-  status <- system2("Rscript", args = args, env = paste0("TMPDIR=", tmp_dir))
+  # system2() joins `command` + `args` into one string and runs it through a
+  # shell - any arg containing a space (e.g. Rwanda's "Umujyi wa Kigali" zone
+  # name inside the comma-joined --geo-zones value) gets word-split by that
+  # shell unless individually quoted first.
+  status <- system2("Rscript", args = shQuote(args), env = paste0("TMPDIR=", tmp_dir))
   if (!identical(as.integer(status), 0L)) {
     stop("Forecast use case failed with exit status ", status, ": ", usecase$name %||% usecase$country_code)
   }
@@ -317,8 +327,30 @@ format_dssat_zones <- function(usecase, cli = parse_usecase_args(), repo_root = 
 
 run_usecase <- function(usecase) {
   cli <- parse_usecase_args()
-  run_forecast_usecase(usecase, cli = cli)
-  format_dssat_zones(usecase, cli = cli)
+  # The legacy main/Forecast pipeline's output (forecast/dssat_handoff/) is
+  # never read by the datasourcing path (run_dssat_pipeline.R's
+  # skip_weather_soil_creation branch only touches
+  # generate_prestaged_dssat_via_datasourcing()/import_prestaged_dssat_files())
+  # - running it for a datasourcing usecase is pure wasted time (confirmed:
+  # its only call site for reading dssat_handoff, get_zone_coords_pdates(),
+  # is dead/commented-out code). Skip it entirely in that case.
+  if (isTRUE(usecase$skip_weather_soil_creation)) {
+    message("Use case: ", usecase$name %||% usecase$country_code)
+    message("Country: ", usecase$country_code)
+    message("Zones: ", paste(usecase$zones %||% "auto/from forecast points", collapse = ", "))
+    message(
+      "skip_weather_soil_creation = TRUE - skipping the legacy ",
+      "main/Forecast pipeline (its output isn't used by the ",
+      "datasourcing path).")
+  } else {
+    stop("skip_weather_soil_creation must be true: the legacy main/Forecast ",
+         "weather pipeline was moved out of this repo (legacy_code/).")
+  }
+  # format_dssat_zones(usecase, cli = cli)
+  source(file.path(repo_root, "main/DSSAT/run_dssat_pipeline.R"))
+  message("Launching DSSAT module from run_usecase")
+  run_dssat_pipeline(
+    usecase, repo_root = repo_root)
   invisible(usecase)
 }
 
@@ -327,7 +359,28 @@ run_usecase_config <- function(config_path) {
   repo_root <- usecase_repo_root()
   config_path <- usecase_config_file(config_path, repo_root)
   usecase <- read_usecase_yaml(config_path)
-  run_forecast_usecase(usecase, cli = cli, repo_root = repo_root)
-  format_dssat_zones(usecase, cli = cli, repo_root = repo_root)
+  # See the matching comment in run_usecase() above.
+  if (isTRUE(usecase$skip_weather_soil_creation)) {
+    message("Use case: ", usecase$name %||% usecase$country_code)
+    message("Country: ", usecase$country_code)
+    message("Zones: ", paste(usecase$zones %||% "auto/from forecast points", collapse = ", "))
+    message(
+      "skip_weather_soil_creation = TRUE - skipping the legacy ",
+      "main/Forecast pipeline (its output isn't used by the ",
+      "datasourcing path).")
+  } else {
+    stop("skip_weather_soil_creation must be true: the legacy main/Forecast ",
+         "weather pipeline was moved out of this repo (legacy_code/).")
+  }
+  source(file.path(repo_root, "main/DSSAT/run_dssat_pipeline.R"))
+  message("Launching DSSAT module from run_usecase_config")
+  
+  if (isTRUE(cli[["dry-run"]]) || isTRUE(usecase$skip_dssat)) {
+    return(invisible(NULL))
+  }
+  
+  run_dssat_pipeline(
+    usecase, repo_root = repo_root)
+  # format_dssat_zones(usecase, cli = cli, repo_root = repo_root)
   invisible(usecase)
 }

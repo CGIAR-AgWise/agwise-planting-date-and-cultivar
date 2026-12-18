@@ -1,0 +1,31 @@
+name: Zambia maize (November 2026 forecast init, lead_months=0, via agwise-datasourcing)
+country_code: ZMB                  # ISO3 code
+country_name: Zambia
+use_case_name: nov_init            # output folder name: useCase_<country>_<use_case_name>
+crop: Maize
+zones:                             # admin-1 units to simulate
+  - Central
+  - Copperbelt
+  - Eastern
+  - Luapula
+  - Lusaka
+  - Muchinga
+  - North-Western
+  - Northern
+  - Southern
+  - Western
+season_start_month: 11             # first month of the simulated season
+season_start_day: 1
+season_year: 2026
+season_length_months: 3            # unused by the agwise-data path (legacy only)
+lead_months: 0                     # forecast init = season start - lead_months
+varietyids:                        # cultivar IDs in Landing/DSSAT/MZCER048.CUL
+  - 900111                         # SHORT_ZB
+  - 900112                         # MEDIUM_ZB
+  - 900113                         # LONG_ZB
+skip_weather_soil_creation: true   # use the agwise-datasourcing path (required)
+generate_dssat_via_datasourcing: true   # create WTH/SOIL files via agwise-datasourcing if missing
+resolution_km: 10                  # site-grid spacing (default 5)
+build_dashboard: true              # build the results dashboard
+bc_obs_window: season              # QDM calibrated on season months only, not full calendar years
+datasourcing_repo_dir: ~/Alvaro_repos/data_sourcing   # data_sourcing checkout with season QDM; drop once released

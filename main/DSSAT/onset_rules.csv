@@ -1,0 +1,7 @@
+rule,tier,label,rain_mm,rain_days,first_day_wet,dry_mm,spell_days,horizon_days
+agwise_default,1,primary,20,3,FALSE,1,10,20
+agwise_default,2,relaxed,10,3,FALSE,1,10,15
+agwise_default,3,minimal,3,3,FALSE,1,0,0
+dccms,1,primary,25,3,TRUE,1,9,21
+dccms,2,rain_only,25,3,TRUE,1,0,0
+dccms,3,minimal,3,3,FALSE,1,0,0

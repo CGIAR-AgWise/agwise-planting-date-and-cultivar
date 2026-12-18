@@ -2,31 +2,15 @@
 # Script: helpers_DSSAT_expfile.R
 # Purpose: Helper functions for creating DSSAT experimental files.
 #
-# Author: Jemal S. Ahmed
-# Email: jemal.ahmed@cgiar.org
+# Authors: Alvaro Carmona-Cabrero, Jemal S. Ahmed (jemal.ahmed@cgiar.org)
 # Institution: Alliance of Bioversity International and CIAT (CGIAR)
-# Date: 2026-05-29
+# Date: 2026-07-09
 ###############################################################################
 
-#
-# packages_required <- c(
-#   "tidyverse", "lubridate", "DSSAT", "furrr", "future", "future.apply",
-#   "stringr", "geodata", "readr", "purrr")
-# 
-# installed_packages <- packages_required %in% rownames(installed.packages())
-# if(any(installed_packages == F)) {
-#   install.packages(packages_required[!installed_packages])}
-# 
-# invisible(lapply(packages_required, library, character.only = T))
-# 
+
 select <- dplyr::select
 mutate <- dplyr::mutate
 rename <- dplyr::rename
-
-####################
-# Helper functions #
-####################
-
 
 ################################################################################
 # Helper functions
@@ -133,10 +117,8 @@ create_grid_factorial_design <- function(
            FDATE = NA) %>%
     dplyr::select(all_of(colnames(fert_x)))
   
-  # template_df <- template_df_ori
-  
   template_df <- template_df %>%
-    filter(lat == ex_profile$LAT & lon == ex_profile$LON)
+    dplyr::filter(lat == ex_profile$LAT & lon == ex_profile$LON)
   
   split_app <- unique(template_df$split_application)
   
@@ -147,9 +129,9 @@ create_grid_factorial_design <- function(
   
   # Populate fertilizer levels
   fert_x <- dplyr::slice(file_x$`FERTILIZERS (INORGANIC)`, 0)
-  for (i in seq_along(plant_dates)){
+  for (i in seq_along(plant_dates)) {
     # Split application for Nitrogen
-    if (split_app %in% c("Yes", T)){
+    if (split_app %in% c("Yes", TRUE)) {
       # Half N and all P and K applied at planting
       first_application_df <- fert_factorial_df %>%
         mutate(F = as.numeric(row.names(fert_factorial_df)) + 
@@ -226,7 +208,7 @@ create_grid_factorial_design <- function(
       trt_x_ij <- trt_x_original
       
       Tname <- fert_x %>%
-        filter(F == j) %>%
+        dplyr::filter(F == j) %>%
         dplyr::select(FERNAME) %>%
         mutate(FERNAME = substr(FERNAME, 1, 12)) %>%
         unique()
@@ -255,7 +237,7 @@ create_grid_factorial_design <- function(
 populate_dssat_exp_fert_approach1 <- function(file_x, template_df, ex_profile) {
   template_df <- template_df %>%
     mutate(PDATE = gsub("[^0-9]", "", PDAT)) %>%
-    filter(lat == ex_profile$LAT & lon == ex_profile$LON)
+    dplyr::filter(lat == ex_profile$LAT & lon == ex_profile$LON)
   
   file_x$CULTIVARS$CNAME <- unique(template_df$CNAME)
   
@@ -285,7 +267,7 @@ populate_dssat_exp_fert_approach1 <- function(file_x, template_df, ex_profile) {
       f_ij <- f_ij + 1
       
       fert_x_ij <- template_df %>% 
-        filter(F == j) %>%
+        dplyr::filter(F == j) %>%
         mutate(FDATE = as.POSIXct(plant_date[i] + F.dap),
                F = f_ij) %>%
         dplyr::select(-F.dap)
@@ -306,7 +288,7 @@ populate_dssat_exp_fert_approach1 <- function(file_x, template_df, ex_profile) {
       trt_x_ij <- trt_x_original
       
       Tname <- template_df %>%
-        filter(F == j) %>%
+        dplyr::filter(F == j) %>%
         dplyr::select(FERNAME) %>%
         mutate(FERNAME = substr(FERNAME, 1, 9))
       
@@ -345,7 +327,7 @@ populate_fert_n_trt_factorial <- function(
       f_ij <- f_ij + 1
       
       fert_x_ij <- template_df %>% 
-        filter(F == j) %>%
+        dplyr::filter(F == j) %>%
         mutate(FDATE = as.POSIXct(plant_dates[i] + F.dap),
                F = f_ij) %>%
         dplyr::select(-F.dap)
@@ -365,7 +347,7 @@ populate_fert_n_trt_factorial <- function(
       trt_x_ij <- trt_x_original
       
       Tname <- template_df %>%
-        filter(F == j) %>%
+        dplyr::filter(F == j) %>%
         dplyr::select(FERNAME) %>%
         mutate(FERNAME = substr(FERNAME, 1, 9))
       
@@ -401,34 +383,39 @@ get_zone_coords_pdates <- function(
     country, useCaseName, Crop, zone, Soil_source, rs_schedule_df,
     project_root) {
   
-  usecase_dir <- project_usecase_dir(project_root, country, useCaseName)
+  country_dir <- get_country_dir(project_root, country, useCaseName)
   if (Soil_source == "ISDA") {
     soil_path <- file.path(
-      usecase_dir, Crop, "result", "geo_4cropModel", zone,
+      country_dir, Crop, "result", "geo_4cropModel", zone,
       "ISDA_SoilDEM_PointData_AOI_profile.RDS")
   }
   if (Soil_source == "ISRIC") {
     soil_path <- file.path(
-      usecase_dir, Crop, "result", "geo_4cropModel", zone,
+      country_dir, "forecast/dssat_handoff", zone,
       "SoilDEM_PointData_AOI_profile.RDS")
   }
   Soil <- readRDS(soil_path)
-  Soil <- na.omit(Soil) %>%
-    rename(longitude = lon,
-           latitude = lat)
   
-  new_coords <- Soil %>% dplyr::select("longitude", "latitude", "NAME_1", "NAME_2") %>%
+  rename_rules <- c(longitude = "lon", latitude = "lat")
+  
+  Soil <- na.omit(Soil) %>%
+    rename(any_of(rename_rules))
+  
+  new_coords <- Soil %>%
+    dplyr::select("longitude", "latitude", "NAME_1", "NAME_2") %>%
     mutate(longitude = round(longitude, 3),
            latitude = round(latitude, 3))
   
-  new_coords <- new_coords %>% mutate(lat_lon = paste(latitude, longitude))
+  new_coords <- new_coords %>% 
+    mutate(lat_lon = paste(latitude, longitude))
   
-  rs_schedule_df <- rs_schedule_df %>% 
+  rs_schedule_df <- rs_schedule_df %>%
     mutate(longitude = round(longitude, 3),
            latitude = round(latitude, 3))
   
   merged <- inner_join(new_coords, rs_schedule_df, 
-                       by = c("latitude", "longitude"))
+                       by = c("latitude", "longitude")) %>%
+    unique()
   
   merged
 }
@@ -437,24 +424,98 @@ get_zone_coords_pdates <- function(
 # Get number years from WTH File
 get_number_years_from_WTH_file <- function(working_path, i) {
   wth_file <- DSSAT::read_wth(paste0(working_path, "/WHTE", formatC(width = 4, (as.integer(i)), flag = "0"), ".WTH"))
-  number_years <- year(max(wth_file$DATE)) - year(min(wth_file$DATE))
+  number_years <- max(year(max(wth_file$DATE)) - year(min(wth_file$DATE)), 1)
   number_years
 }
 
 
+# Last calendar date actually present in a point's WTH file - used to cap
+# HDATE so simulations don't try to read weather past the forecast horizon.
+get_max_wth_date <- function(working_path, i) {
+  wth_file <- DSSAT::read_wth(paste0(working_path, "/WHTE", formatC(width = 4, (as.integer(i)), flag = "0"), ".WTH"))
+  max(wth_file$DATE)
+}
+
+
+# First date in a point's WTH file, parsed from the text since read_wth()
+# shifts 4-digit-year dates by 100 years
+get_min_wth_date <- function(working_path, i) {
+  wth_lines <- readLines(file.path(working_path, sprintf("WHTE%04d.WTH", as.integer(i))), warn = FALSE)
+  first_row <- wth_lines[grep("^@ +DATE", wth_lines)[1] + 1]
+  date_tok <- strsplit(trimws(first_row), " +")[[1]][1]
+  as.Date(date_tok, format = if (nchar(date_tok) == 7) "%Y%j" else "%y%j")
+}
+
+
+# Keep SDATE/ICDAT (planting - 1 month) from falling before the first weather
+# date, e.g. a lead-0 forecast whose spin-up month couldn't be prepended
+clamp_to_weather_start <- function(dates, min_weather_date) {
+  pmax(dates, as.POSIXct(min_weather_date))
+}
+
+
 # Create list of fertilizer flags for the Simulation Controls DSSAT information
-create_fertilizer_flags <- function(NPK_ranges = NULL, template_df = NULL) {
-  if (!exists("NPK_ranges") || is.null(NPK_ranges) || is.null(template_df$FAMN)) {
-    fert_list <- list(NITRO = "N", PHOSP = "N", POTAS = "N", FERTI = "R")
-  } else if (!is.null(NPK_ranges)) {
-    fert_list <- lapply(NPK_ranges, function(x) if(!is.null(x) && any(x != 0)) "Y" else "N")
-    fert_list$FERTI <- if(any(unlist(fert_list) == "Y")) "R" else "N"
-  } else if(!is.null(template_df$FAMN)) {
-    fert_list <- lapply(template_df %>% select(FAMN, FAMP, FAMK), 
-                        function(x) if(any(x > 0)) "Y" else "N")
-    fert_list$FERTI <- if(any(unlist(fert_list) == "Y")) "R" else "N"
+# PHOSP/POTAS need soil P/K data, so they're only on when explicitly requested;
+# simulate_N / simulate_P turn the N / P balance on even with no fertilizer
+create_fertilizer_flags <- function(
+    NPK_ranges = NULL, template_df = NULL, simulate_P = FALSE, simulate_K = FALSE,
+    simulate_N = FALSE) {
+  # Default flags
+    fert_list <- list(NITRO = "N", PHOSP = "N", POTAS = "N", FERTI = "N")
+  
+  # From NPK_ranges
+  if (!is.null(NPK_ranges)) {
+    fert_list$NITRO <- if (!is.null(NPK_ranges$N) && any(NPK_ranges$N != 0)) "Y" else "N"
+    fert_list$PHOSP <- if (!is.null(NPK_ranges$P) && any(NPK_ranges$P != 0)) "Y" else "N"
+    fert_list$POTAS <- if (!is.null(NPK_ranges$K) && any(NPK_ranges$K != 0)) "Y" else "N"
+    
+  # From template_df
+  } else if (all(c("FAMN", "FAMP", "FAMK") %in% names(template_df))) {
+    fert_list$NITRO <- if (any(template_df$FAMN > 0, na.rm = TRUE)) "Y" else "N"
+    fert_list$PHOSP <- if (any(template_df$FAMP > 0, na.rm = TRUE)) "Y" else "N"
+    fert_list$POTAS <- if (any(template_df$FAMK > 0, na.rm = TRUE)) "Y" else "N"
   }
-  fert_list
+  if (!simulate_P) fert_list$PHOSP <- "N"
+  if (!simulate_K) fert_list$POTAS <- "N"
+  
+  # FERTI follows the applications, so it stays N when only simulate_N is on
+  fert_list$FERTI <- if (any(unlist(fert_list[1:3]) == "Y")) "R" else "N"
+  if (simulate_N) fert_list$NITRO <- "Y"
+  if (simulate_P) fert_list$PHOSP <- "Y"
+  
+  return(fert_list)
+}
+
+
+# Olsen P (mg/kg) per soil layer from ISRIC AfSoilGrids250m Mehlich-3 P
+# (0-30 cm, stored as mg/kg x 100). Same method as the legacy
+# get_geo_spatial_data_w_phosphorus.R: exponential decay with depth from the
+# 0-30 cm mean, then Mehlich-3 -> Olsen (non-calcareous).
+get_isric_olsen_p <- function(lon, lat, slb, p_raster, k = 0.03) {
+  p_0_30 <- terra::extract(terra::rast(path.expand(p_raster)), cbind(lon, lat))[[1]] / 100
+  if (is.na(p_0_30)) stop("No ISRIC P value at ", lon, ", ", lat)
+  mid <- (c(0, head(slb, -1)) + slb) / 2
+  mehlich3 <- p_0_30 * (30 * k) / (1 - exp(-30 * k)) * exp(-k * mid)
+  0.47 * mehlich3 + 2.4
+}
+
+
+# Soil analysis section carrying Olsen P (SMPX = SA001) per layer. DSSAT uses
+# it in place of the SOIL.SOL P data, so imported soil files stay untouched.
+get_filex_soil_analysis <- function(slb, olsen_p, sadat) {
+  n <- length(slb)
+  missing_layer <- list(rep(NA_real_, n))
+  sa_df <- tibble::tibble(
+    A = 1L, SADAT = as.POSIXct(sadat), SMHB = NA_character_, SMPX = "SA001",
+    SMKE = NA_character_, SANAME = NA_character_,
+    SABL = list(slb), SADM = missing_layer, SAOC = missing_layer,
+    SANI = missing_layer, SAPHW = missing_layer, SAPHB = missing_layer,
+    SAPX = list(round(olsen_p, 1)), SAKE = missing_layer, SASC = missing_layer)
+  attr(sa_df, "tier_info") <- list(
+    c("A", "SADAT", "SMHB", "SMPX", "SMKE", "SANAME"),
+    c("A", "SABL", "SADM", "SAOC", "SANI", "SAPHW", "SAPHB", "SAPX", "SAKE", "SASC"))
+  class(sa_df) <- c("DSSAT_tbl", class(sa_df))
+  sa_df
 }
 
 
@@ -469,16 +530,36 @@ ordinal <- function(x) {
 
 
 # Produce Initial Conditions df that is common for all DSSAT experiment design approaches
-get_filex_initial_conditions <- function(ex_profile, crop_code, plant_dates, file_x) {
+get_filex_initial_conditions <- function(ex_profile, crop_code, plant_dates, file_x,
+                                         index_soilwat, residue = NULL, mineral_n = NULL) {
   plant_dates <- sort(as.Date(plant_dates))
   n_pd <- length(plant_dates)
-  SLB <- ex_profile$SLB[[1]]
-  n_layers <- length(SLB)
+  
+  ### Ensure ex_profile is ordered by SLB
+  slb <- ex_profile$SLB[[1]]
+  ord <- order(slb)
+  
+  ex_profile_sorted <- ex_profile
+  
+  list_cols <- sapply(ex_profile, is.list)
+  
+  ex_profile_sorted[list_cols] <- lapply(
+    ex_profile[list_cols],
+    function(col) list(col[[1]][ord])
+  )
+  
+  n_layers <- length(slb)
   # TODO: So far, we have one IC for each PD
   n_ic <- n_pd
   
-  fixed_SNH4 <- 0.6
-  fixed_SNO3 <- 3
+  # Mineral N from each layer's total N (SLNI %, x 1e4 = ppm); 3 / 0.6 ppm
+  # where SLNI is missing or no fractions are given
+  slni_ppm <- as.numeric(ex_profile_sorted$SLNI[[1]]) * 1e4
+  ok <- !is.na(slni_ppm) & slni_ppm > 0
+  layer_SNO3 <- rep(3, n_layers)
+  layer_SNH4 <- rep(0.6, n_layers)
+  if (!is.null(mineral_n$no3_frac)) layer_SNO3[ok] <- mineral_n$no3_frac * slni_ppm[ok]
+  if (!is.null(mineral_n$nh4_frac)) layer_SNH4[ok] <- mineral_n$nh4_frac * slni_ppm[ok]
   
   ic_df <- file_x$`INITIAL CONDITIONS`
   
@@ -486,17 +567,21 @@ get_filex_initial_conditions <- function(ex_profile, crop_code, plant_dates, fil
   
   ic_df <- ic_df %>% 
     mutate(
-      PCR = crop_code,
-      ICBL = SLB,
+      PCR = crop_code
     )
+  ic_df$ICBL <- rep(list(sort(slb)), nrow(ic_df))
   ic_df$C <- 1:n_ic
   ic_df$ICDAT <- as.POSIXct(plant_dates %m-% months(1))
-  ic_df$SNH4 <- rep(list(rep(fixed_SNH4, n_layers)), nrow(ic_df))
-  ic_df$SNO3 <- rep(list(rep(fixed_SNO3, n_layers)), nrow(ic_df))
+  ic_df$SNH4 <- rep(list(round(layer_SNH4, 2)), nrow(ic_df))
+  ic_df$SNO3 <- rep(list(round(layer_SNO3, 2)), nrow(ic_df))
   ic_df$SH2O <- mapply(function(sdul, slll, index) {
     slll + ((sdul - slll) * index)
-  }, ex_profile$SDUL, ex_profile$SLLL, MoreArgs = list(index = index_soilwat),
+  }, ex_profile_sorted$SDUL, ex_profile_sorted$SLLL, MoreArgs = list(index = index_soilwat),
   SIMPLIFY = FALSE)
+  # Residue values override the template's (NULL entries keep it)
+  for (nm in names(residue)) {
+    if (!is.null(residue[[nm]])) ic_df[[nm]] <- residue[[nm]]
+  }
   
   ic_df
 }
@@ -521,12 +606,19 @@ get_filex_fields <- function(ex_profile, file_x, i, wsta_prefix) {
     mutate(
       WSTA = paste0(wsta_prefix, formatC(
         width = 4, as.integer((i)), flag = "0")),
-      ID_SOIL = paste0('TRAN', formatC(
-        width = 5, as.integer((i)), flag = "0")),
+      # Must match the PEDON id actually present in this point's SOIL.SOL -
+      # DSSAT's own model executable (not just our R code) looks up the
+      # soil profile by this id, so a value merely derived from `i` (e.g.
+      # hardcoded "TRAN#####") silently breaks for any SOIL.SOL that wasn't
+      # written by this pipeline's own readGeo_CM_zone.R (e.g. imported,
+      # pre-staged files using another convention like "P########") -
+      # DSSAT fails to find a matching profile and misreads the file
+      # (observed: "More than 19 layers in the soil profile" errors).
+      ID_SOIL = ex_profile$PEDON,
       XCRD = ex_profile$LONG,
       YCRD = ex_profile$LAT
     )
-  
+
   fields_df
 }
 
@@ -534,21 +626,24 @@ get_filex_fields <- function(ex_profile, file_x, i, wsta_prefix) {
 # Produce Cultivars df that is common for all DSSAT experiment design approaches
 get_filex_cultivars <- function(file_x, crop_code, varietyid, path.to.temdata, geneticfiles) {
   cname <- DSSAT::read_cul(file.path(path.to.temdata, paste0(geneticfiles, '.CUL'))) %>%
-    filter(`VAR#` == varietyid)
+    dplyr::filter(`VAR#` == varietyid)
   cultivars_df <- file_x$CULTIVARS
   cultivars_df <- cultivars_df %>%
     mutate(
       CR = crop_code,
       INGENO = varietyid,
-      CNAME = cname$VRNAME
+      # The cultivar-name column is always 2nd (right after VAR#) in a DSSAT
+      # .CUL file, but its header text isn't standardized across crop models
+      # (Maize's says VRNAME, Potato/Wheat's say VAR-NAME) - read positionally.
+      CNAME = cname[[2]]
     )
-  
+
   cultivars_df
 }
 
 
 # Produce Planting Details df that is common for all DSSAT experiment design approaches
-get_filex_plantdetails <- function(file_x, plant_dates) {
+get_filex_plantdetails <- function(file_x, plant_dates, plant_population = NULL) {
   plant_dates <- sort(as.Date(plant_dates))
   n_pd <- length(plant_dates)
   
@@ -559,23 +654,36 @@ get_filex_plantdetails <- function(file_x, plant_dates) {
   pd_df$P <- 1:n_pd
   pd_df$PDATE <- as.POSIXct(plant_dates)
   pd_df$PLNAME <- paste(ordinal(1:n_pd), "plant date")
+  if (!is.null(plant_population)) pd_df$PPOP <- pd_df$PPOE <- plant_population
   
   pd_df
 }
 
 
 # Produce Harvest Details df that is common for all DSSAT experiment design approaches
-get_filex_harvestdetails <- function(file_x, plant_dates) {
+# max_weather_date caps HDATE so the simulation never asks the model to read
+# past the last day actually available in the WTH file - with HARVS="R" (harvest
+# at the reported date, not at maturity) DSSAT keeps stepping the clock forward
+# post-maturity until it hits HDATE, and running past the weather file's last
+# record aborts the run with no yield recorded at all (seen originally as 100%
+# maturity-failure for Wheat, whose Jan/Feb maturity dates sit right at the
+# forecast horizon's edge - but this was silently capping some Maize/Potato
+# treatments too whenever their 8-month ceiling overran the ~7-month forecast).
+get_filex_harvestdetails <- function(file_x, plant_dates, max_weather_date = NULL) {
   plant_dates <- sort(as.Date(plant_dates))
   n_pd <- length(plant_dates)
   n_hd <- n_pd
-  
+
   hd_df <- file_x$`HARVEST DETAILS`
-  
+
   hd_df <- hd_df[rep(1, n_hd), ]
-  
+
   hd_df$H <- 1:n_hd
-  hd_df$HDATE <- as.POSIXct(max(plant_dates) %m+% months(8))
+  target_hdate <- max(plant_dates) %m+% months(8)
+  if (!is.null(max_weather_date)) {
+    target_hdate <- min(target_hdate, as.Date(max_weather_date) - 2)
+  }
+  hd_df$HDATE <- as.POSIXct(target_hdate)
   
   hd_df
 }
@@ -614,38 +722,36 @@ get_filex_simulationcontrols <- function(
 # Produce Fertilizers Inorganic df that is common for all DSSAT experiment design approaches
 # If no Fertilizers return NULL so there is no addition
 get_filex_fertilizersinorganic <- function(
-    file_x, plant_dates, template_df, NPK_ranges, longitude, latitude, varietyid) {
+    file_x, plant_dates, template_df, NPK_ranges, longitude, latitude, varietyid, fert_list) {
   fi_df <- file_x$`FERTILIZERS (INORGANIC)`
-  
-  # TODO: template_df seems to be wrong for this approach. Need to revisit with Siya or modify this
-  # TODO: Checks: 1) F from template_df?, F is incorrect currently, PDAT from template_df?
-  # Path: fertilizer from template file
+  # Same order as get_filex_plantdetails(), so "<n>th pd" matches P levels
+  plant_dates <- sort(as.Date(plant_dates))
+
+  # Path: fertilizer from treatments list (one row per application)
   if(!is.null(template_df$FAMN)) {
-    fi_df <- template_df %>%
-      filter(lon == longitude,
-             lat == latitude,
-             INGENO == varietyid)
-    n_split_applications <- dim(fi_df)[1]/max(fi_df$F)
-    
-    # TODO: if plant_dates from template_df 
-    # TODO: NEED TO REVISIT THIS!! FDATE WRONG? F WRONG?
-    # n_fi <- dim(fi_df)[1]
-    fi_df <- fi_df[rep(1:nrow(fi_df), times = length(plant_dates)), ]
-    row.names(fi_df) <- NULL
-    
-    n0 <- nrow(fi_df) / length(plant_dates)
-    # fi_df$FDATE <- as.POSIXct(fi_df$F.dap + rep(plant_dates, each = n0))
-    fi_df$FDATE_date <- as.Date(fi_df$F.dap + rep(plant_dates, each = n0))
-    fi_df$FDATE <- as.integer(
-      format(fi_df$FDATE_date, "%y") * 1000 +
-        as.integer(format(fi_df$FDATE_date, "%j"))
-    )
-    fi_df <- fi_df %>% dplyr::select(-FDATE_date)
-    
-    fi_df$F <- rep(seq_len(dim(fi_df)[1]/n_split_applications), each = n_split_applications)
-    
-    fi_df <- fi_df %>% 
-      dplyr::select(F, FDATE, FMCD, FACD, FDEP, FAMN, FAMP, FAMK, FAMC, FAMO, FOCD, FERNAME)
+    fi_df <- template_df
+    # Site-specific lists carry lon/lat; otherwise every site gets every row
+    if (all(c("lon", "lat") %in% names(fi_df))) {
+      fi_df <- fi_df %>%
+        dplyr::filter(abs(lon - longitude) < 1e-4, abs(lat - latitude) < 1e-4)
+      if (nrow(fi_df) == 0) stop("No fertilizer treatments for site at ", longitude, ", ", latitude)
+    }
+    fi_df <- fi_df %>%
+      dplyr::group_by(F) %>%
+      dplyr::mutate(app_index = dplyr::row_number()) %>%
+      dplyr::ungroup()
+    n_fert <- length(unique(fi_df$F))
+
+    fi_df <- tidyr::expand_grid(pd_index = seq_along(plant_dates), fi_df) %>%
+      dplyr::mutate(
+        F = (pd_index - 1) * n_fert + F,
+        FDATE = as.POSIXct(plant_dates[pd_index] + F.dap),
+        FERNAME = paste(FERNAME, ordinal(app_index), "app", ordinal(pd_index), "pd")
+      ) %>%
+      dplyr::arrange(F, FDATE) %>%
+      dplyr::select(any_of(
+        c("F", "FDATE", "FMCD", "FACD", "FDEP", "FAMN", "FAMP", "FAMK", "FAMC",
+          "FAMO", "FOCD", "FERNAME")))
     return(fi_df)
     
   } else
@@ -662,19 +768,22 @@ get_filex_fertilizersinorganic <- function(
       ) %>% 
         mutate(F = row_number())
       
+      # N split evenly across applications; P and K all at the first one.
+      # FERNAME carries total rates so they survive into Summary.OUT's TNAM.
       fi_expanded <- fi_df %>%
         mutate(
-          FAMN = FAMN / n_split,
-          FAMP = FAMP / n_split,
-          FAMK = FAMK / n_split,
+          rate_label = paste0("N", FAMN, "P", FAMP, "K", FAMK),
           pd_index = match(plant_date, plant_dates)
         ) %>%
         uncount(n_split, .id = "application_index") %>%
         mutate(
+          FAMN = FAMN / n_split_applications,
+          FAMP = ifelse(application_index == 1, FAMP, 0),
+          FAMK = ifelse(application_index == 1, FAMK, 0),
           F.dap = NPK_ranges$F.dap[application_index],
           FDATE = as.POSIXct(plant_date + F.dap),
           FERNAME = paste(
-            ordinal(F), "fert",
+            rate_label,
             ordinal(application_index), "app",
             ordinal(pd_index), "pd"
           ),
@@ -685,7 +794,7 @@ get_filex_fertilizersinorganic <- function(
           FAMO = NPK_ranges$FAMO,
           FOCD = NPK_ranges$FOCD
         ) %>%
-        select(-c(application_index, plant_date, pd_index, F.dap)) %>%
+        select(-c(application_index, plant_date, pd_index, F.dap, rate_label)) %>%
         select(c(F, FDATE, FMCD, FACD, FDEP, FAMN, FAMP, FAMK, FAMC, FAMO, FOCD,
                  FERNAME))
       
@@ -699,22 +808,39 @@ get_filex_fertilizersinorganic <- function(
 
 
 # Produce Treatments df that is common for all DSSAT experiment design approaches
-get_filex_treatments <- function(file_x) {
+get_filex_treatments <- function(file_x, fert_list = NULL) {
   treatments_df <- file_x$`TREATMENTS                        -------------FACTOR LEVELS------------`
   fi_df <- file_x$`FERTILIZERS (INORGANIC)`
   sc_df <- file_x$`SIMULATION CONTROLS`
   pd_df <- file_x$`PLANTING DETAILS`
   ic_df <- file_x$`INITIAL CONDITIONS`
+  plant_dates <- pd_df$PDATE
+  number_years <- unique(sc_df$NYERS)
   
   if (!is.null(fi_df)) {
     # Fertilizer levels already consider planting dates levels
     n_t <- max(fi_df$F)
+    n_sc <- max(sc_df$N)
     treatments_df <- treatments_df[rep(1, n_t), ]
     
     treatments_df$N <- 1:n_t
-    treatments_df$MI <- 1:n_t
-    treatments_df$TNAME <- unique(gsub("\\b\\d+(st|nd|rd|th) app\\s*", "",
-                                       fi_df$FERNAME))
+    treatments_df$MF <- 1:n_t
+    n_pd <- max(pd_df$P)
+    fert_levels <- unique(gsub("\\s*\\d+(st|nd|rd|th) app", "", fi_df$FERNAME))
+    pd_levels <- paste0(1:n_pd, c("st","nd","rd","th")[1:n_pd], " pd")
+    if (length(fert_levels) == max(treatments_df$N)) {
+      treatments_df$TNAME <- fert_levels
+    } else {
+      treat_names <- expand.grid(
+        fert = fert_levels,
+        pd  = pd_levels,
+        stringsAsFactors = FALSE
+      )
+      treat_names$TNAME <- paste(treat_names$fert, treat_names$pd)
+      treatments_df$TNAME <- treat_names$TNAME
+      
+    }
+
     # IC, MP, SM and MH are the same
     pd_index <- as.integer(sub(".*\\b(\\d+)(st|nd|rd|th) pd.*", "\\1",
                                treatments_df$TNAME))
@@ -750,3 +876,43 @@ get_filex_treatments <- function(file_x) {
     return(treatments_df)
   }
 }
+
+
+# Ensure layers are correctly ordered
+check_layers_order <- function(ex_profile) {
+  ex_profile <- ex_profile %>%
+    unnest(cols = everything()) %>%   # unnest all list-columns
+    arrange(SLB)
+  return(ex_profile)
+}
+
+
+# Get range of treatments
+get_n_treatments <- function(
+    template_df, Forecast, simple_fertilizer, fert_factorial_preset, fert_grid_search,
+    NPK_ranges = NULL) {
+  
+  if (fert_factorial_preset) {
+    n_applications <- length(unique(template_df$F.dap))
+    
+    one_location_levels <- template_df %>%
+      dplyr::filter(lon == template_df$lon[1],
+             lat == template_df$lat[1])
+    n_fert <- dim(one_location_levels)[1] / n_applications
+    # Columns that define the RS planting date
+    n_pd <- length(colnames(template_df)[grep("^q", colnames(template_df))]) + 1
+    TRT <- 1:(n_fert * n_pd)
+  } else if (!is.null(NPK_ranges)) {
+    n_pd <- length(colnames(template_df)[grep("^q", colnames(template_df))]) + 1
+    NPK_ranges2 <- NPK_ranges
+    NPK_ranges2$F.dap <- NULL
+    TRT <- 1:(dim(expand_grid(NPK_ranges2))[1] * n_pd)
+  }
+    else {
+    message("get_n_treatments() not implemented for your type of experiment")
+    stop()
+  }
+  
+  return(TRT)
+}
+

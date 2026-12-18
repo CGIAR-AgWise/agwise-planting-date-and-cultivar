@@ -1,32 +1,11 @@
+###############################################################################
 # Script: readGeo_CM_zone.R
 # Purpose: Create weather and soil files in DSSAT format.
 #
-# Author: Jemal S. Ahmed
-# Email: jemal.ahmed@cgiar.org
+# Authors: Alvaro Carmona-Cabrero, Jemal S. Ahmed (jemal.ahmed@cgiar.org), P. Moreno, A. Sila, S. Mkuhlani, E. Bendito Garcia
 # Institution: Alliance of Bioversity International and CIAT (CGIAR)
-# Date: 2026-05-29
-
-# Introduction: 
-# This script allows the creation of weather and soil files up to administrative level 2
-# Modified Authors : A. Carmona-Cabrero, P.Moreno, A. Sila, S. Mkuhlani, E.Bendito Garcia 
-# Modified Author: Jemal S. Ahmed
-# Credentials : SFP & CASP 2026
-# Email: jemal.ahmed@cgiar.org
-# Institution: Alliance of Bioversity International and CIAT (CGIAR)
-# Last modified Date: 2026-05-29
-
-### Load required packages
-source(paste0(project_root, '/main/DSSAT/common_helpers.R'))
-
-packages_required <- c(
-  "chirps", "terra", "sf", "rgl", "sp", "geodata", "tidyverse", "countrycode", 
-  "DSSAT", "furrr", "future", "lubridate", "dplyr", "parallel", "future.apply",
-  "foreach")
-
-invisible(lapply(packages_required, load_or_install))
-
-# Source helper functions
-source(paste0(project_root, '/main/DSSAT/helpers_readGeo_CM_zone.R'))
+# Date: 2026-06-07
+###############################################################################
 
 
 #' Function that creates the soil and weather file for one location/folder
@@ -49,11 +28,12 @@ source(paste0(project_root, '/main/DSSAT/helpers_readGeo_CM_zone.R'))
 #' @examples process_grid_element(1)
             
 process_grid_element <- function(
-    i, country, path.to.extdata, path.to.temdata, TemperatureMax, 
-    TemperatureMin, SolarRadiation, Rainfall, coords, Soil, AOI, varietyid, 
-    zone, level2 = NA, Depth = c(5, 15, 30, 60, 100, 200)) {
+    i, country, path.to.extdata, path.to.temdata, TemperatureMax,
+    TemperatureMin, SolarRadiation, Rainfall, coords, Soil, AOI, varietyid,
+    zone, level2 = NA, Depth = c(5, 15, 30, 60, 100, 200), fc_month, n_after = 5,
+    onset_tiers = NULL) {
 
-  pathOUT <- define_pathOUT(path.to.extdata = path.to.extdata, i = i, 
+  pathOUT <- define_pathOUT(path.to.extdata = path.to.extdata, i = i,
                             zone = zone, level2 = level2)
   setwd(pathOUT)
 
@@ -79,7 +59,13 @@ process_grid_element <- function(
   # Creation of DSSAT weather file
   tst <- build_DSSAT_WTH(TMAX = TemperatureMax_i, TMIN = TemperatureMin_i, 
                          SRAD = SolarRadiation_i, RAIN = Rainfall_i)
-
+  
+  # Get planting dates from season onset date
+  get_agronomic_onset_pdates(
+    Rainfall_i, target_month = fc_month, pathOUT = pathOUT,
+    n_alternative_pdates = n_after, spacing = 7, i = i, zone = zone,
+    onset_tiers = onset_tiers)
+  
   # Add station information
   general_new <- get_DSSAT_WTH_header(tst = tst, location = location, i = i, coords = coords)
   attr(tst, "GENERAL") <- general_new
@@ -95,15 +81,15 @@ process_grid_element <- function(
   
   # Get soil ISRIC data from server
   LL15 <- get_depth_var(Soil = Soil, lon = lon_i, lat = lat_i, 
-                              var = "PWP", Depth = Depth, scale = 1)
+                        var = "PWP", Depth = Depth, scale = 1)
   DUL <- get_depth_var(Soil = Soil, lon = lon_i, lat = lat_i, 
-                             var = "FC", Depth = Depth, scale = 1)
+                       var = "FC", Depth = Depth, scale = 1)
   SAT <- get_depth_var(Soil = Soil, lon = lon_i, lat = lat_i, 
-                             var = "SWS", Depth = Depth, scale = 1)
+                       var = "SWS", Depth = Depth, scale = 1)
   SKS <- get_depth_var(Soil = Soil, lon = lon_i, lat = lat_i, 
-                             var = "KS", Depth = Depth, scale = 10)
+                       var = "KS", Depth = Depth, scale = 10)
   SSS <- get_depth_var(Soil = Soil, lon = lon_i, lat = lat_i, 
-                             var = "KS", Depth = Depth, scale = 10, round_digits = 1)
+                       var = "KS", Depth = Depth, scale = 10, round_digits = 1)
   BDM <- get_depth_var(Soil = Soil, lon = lon_i, lat = lat_i, 
                        var = get_var_name(var = "bdod", Depth), Depth = Depth)
   LOC <- get_depth_var(Soil = Soil, lon = lon_i, lat = lat_i, 
@@ -118,8 +104,7 @@ process_grid_element <- function(
                        var = get_var_name("nitrogen", Depth), Depth = Depth, scale = 10)
   LHW <- get_depth_var(Soil = Soil, lon = lon_i, lat = lat_i, 
                        var = get_var_name("phh2o", Depth), Depth = Depth)
-  LDR <- get_site_var(Soil = Soil, lon = lon_i, lat = lat_i, 
-                             var = "LDR")
+  LDR <- get_site_var(Soil = Soil, lon = lon_i, lat = lat_i, var = "LDR")
   CEC <- get_depth_var(Soil = Soil, lon = lon_i, lat = lat_i, 
                        var = get_var_name(var = "cec", Depth), Depth = Depth)
   
@@ -160,7 +145,7 @@ process_grid_element <- function(
     
     P_data <- data.frame(matrix(-99, nrow = length(Depth),
                                 ncol = length(na_vars))) %>%
-      mutate(SLPX = SLPX,
+      dplyr::mutate(SLPX = SLPX,
              SLPT = SLPT)
     colnames(P_data) <- c(na_vars, "SLPX", "SLPT")
     
@@ -209,50 +194,41 @@ process_grid_element <- function(
 #' @export
 #'
 #' @examples readGeo_CM(country = "Kenya",  useCaseName = "KALRO", Crop = "Maize", AOI = TRUE, season=1, Province = "Kiambu")
-readGeo_CM_zone <- function(country, useCaseName, Crop, project_root, 
-                            AOI = FALSE, season = 1, zone, level2 = NA,
-                            varietyid, pathIn_zone = T, 
-                            Depth = c(5, 15, 30, 60, 100, 200), Forecast = F,
-                            fc_month = NULL, fc_year = NULL,
-                            forecast_pathIn = NULL) {
-
+readGeo_CM_zone <- function(
+    complete_usecase, project_root, zone, varietyid, fc_month,
+    datasourcing_path = "~/agwise-datasourcing/dataops/datasourcing"
+    )
+  {
+  
+  # Define inputs from usecase
+  Forecast <- complete_usecase$forecast
+  country_code <- complete_usecase$country_code
+  country <- complete_usecase$country_name
+  season <- complete_usecase$season
+  level2 <- complete_usecase$level2
+  AOI <- complete_usecase$aoi
+  useCaseName <- complete_usecase$use_case_name
+  Crop <- complete_usecase$crop
+  Depth <- complete_usecase$soil_depths
+  fc_month <- complete_usecase$season_start_month
+  
   # General input path with all the weather data
   # Define data input path based on the organization of the folders by zone and level2
   if (!Forecast) {
-    general_pathIn <- file.path(
-      project_usecase_dir(project_root, country, useCaseName),
-      Crop, "result", "geo_4cropModel")
+    general_pathIn <- paste0(
+      datasourcing_path, "/Data/useCase_", country, "_",
+      useCaseName, "/", Crop, "/result/geo_4cropModel")
   } else if (Forecast) {
-    if (!is.null(forecast_pathIn)) {
-      general_pathIn <- forecast_pathIn
-    } else {
-      general_pathIn <- file.path(
-        project_usecase_dir(project_root, country, useCaseName),
-        Crop, "transform", "FC"
-      )
-    }
+    general_pathIn <- file.path(
+      project_root, "data/countries", country_code, "forecast/dssat_handoff", zone)
   }
   
-  pathIn <- define_pathIn(general_pathIn, level2, zone, pathIn_zone, Forecast)
-  forecast_prefix <- ""
-  if (Forecast && !is.null(fc_month) && !is.null(fc_year)) {
-    forecast_prefix <- paste0("FC_", fc_month, "-", fc_year, "_")
-  }
-  input_file <- function(name) {
-    primary <- file.path(pathIn, paste0(forecast_prefix, name))
-    fallback <- file.path(pathIn, name)
-    if (Forecast && nzchar(forecast_prefix) && !file.exists(primary) && file.exists(fallback)) {
-      fallback
-    } else {
-      primary
-    }
-  }
   # Define RS file paths based on AOI
   if (AOI) {
-    Rainfall_file <- input_file(paste0("Rainfall_Season_", season, "_PointData_AOI.RDS"))
-    SolarRadiation_file <- input_file(paste0("solarRadiation_Season_", season, "_PointData_AOI.RDS"))
-    TemperatureMax_file <- input_file(paste0("temperatureMax_Season_", season, "_PointData_AOI.RDS"))
-    TemperatureMin_file <- input_file(paste0("temperatureMin_Season_", season, "_PointData_AOI.RDS"))
+    Rainfall_file <- file.path(general_pathIn, paste0("Rainfall_Season_", season, "_PointData_AOI.RDS"))
+    SolarRadiation_file <- file.path(general_pathIn, paste0("solarRadiation_Season_", season, "_PointData_AOI.RDS"))
+    TemperatureMax_file <- file.path(general_pathIn, paste0("temperatureMax_Season_", season, "_PointData_AOI.RDS"))
+    TemperatureMin_file <- file.path(general_pathIn, paste0("temperatureMin_Season_", season, "_PointData_AOI.RDS"))
     # Read ISDA or ISRIC soil file
     if (length(Depth) == 2) {
       # ISDA
@@ -262,7 +238,7 @@ readGeo_CM_zone <- function(country, useCaseName, Crop, project_root,
       
     } else {
       # ISRIC
-      Soil_file <- input_file("SoilDEM_PointData_AOI_profile.RDS")  
+      Soil_file <- file.path(general_pathIn, "SoilDEM_PointData_AOI_profile.RDS")  
     }
     
   } else {
@@ -271,10 +247,12 @@ readGeo_CM_zone <- function(country, useCaseName, Crop, project_root,
     TemperatureMax_file <- paste0(pathIn, "temperatureMax_PointData_trial.RDS")
     TemperatureMin_file <- paste0(pathIn, "temperatureMin_PointData_trial.RDS")
     if (length(Depth) == 2) {
+      # ISDA
       Soil_file <- paste0(pathIn, "ISDA_SoilDEM_PointData_trial_profile.RDS")
       if (!file.exists(Soil_file)) get_ISDA_soilRDS(
         country = country, useCaseName = useCaseName, Crop = Crop)
-    } else {      
+    } else {
+      #ISRIC
       Soil_file <- paste0(pathIn, "SoilDEM_PointData_trial_profile.RDS")
     }
   }
@@ -317,9 +295,8 @@ readGeo_CM_zone <- function(country, useCaseName, Crop, project_root,
   path.to.extdata <- create_extdata_path(
     project_root, country, useCaseName, Crop, varietyid, AOI)
 
-  # Define DSSAT template data (soil and weather files in DSSAT format)
-  path.to.temdata <- create_dssat_temdata_path(
-    project_root, country, useCaseName, Crop)
+  # Define DSSAT template data (soil, genetic, and FILEX template files)
+  path.to.temdata <- check_dssat_temdata_path(project_root)
 
   # Get unique locations
   coords <- metaData
@@ -339,13 +316,11 @@ readGeo_CM_zone <- function(country, useCaseName, Crop, project_root,
     file.remove(log_file)
   }
   
-  # Parallel processing (for more efficient processing)
-  # num_cores <- max(1, availableCores() - 3)
-  # plan(multisession, workers = num_cores)
-  # 
-  
   plan_multisession(per_worker_gb = 3)
   
+  # Loaded here so parallel workers get the tiers as data
+  onset_tiers <- load_onset_rules(complete_usecase$onset_rule %||% "agwise_default",
+                                  complete_usecase$onset_dry_mm)
   messages_list <- future_lapply(
     indices,
     function(i) {
@@ -358,7 +333,10 @@ readGeo_CM_zone <- function(country, useCaseName, Crop, project_root,
         path.to.temdata = path.to.temdata, TemperatureMax = TemperatureMax,
         TemperatureMin = TemperatureMin, SolarRadiation = SolarRadiation,
         Rainfall = Rainfall, coords = coords, Soil = Soil, AOI = AOI,
-        varietyid = varietyid, zone = zone, level2 = level2, Depth = Depth
+        varietyid = varietyid, zone = zone, level2 = level2, Depth = Depth, 
+        fc_month = fc_month,
+        n_after = complete_usecase$n_planting_dates_after_onset %||% 5,
+        onset_tiers = onset_tiers
       )
       
       end_msg <- paste(

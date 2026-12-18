@@ -1,0 +1,39 @@
+name: Rwanda potato Season A 2026 (onset-estimated planting dates, Sep 2026 forecast lead 0, season-calibrated QDM, all 51 members, three Rwanda potato cultivars, soil water starts at wilting point, per-zone wet-day threshold before QDM, soil N balance on with no fertilizer (DSSAT has no P model for this crop))
+run_description: "Yields limited by water and soil nitrogen; no fertilizer applied (DSSAT has no phosphorus model for potato). Onset-estimated planting dates, Sep 2026 forecast lead 0, season-calibrated QDM, all 51 members, Short, Medium and Long cultivars, soil water starts at wilting point at initialization (1 month prior to simulations), per-zone wet-day threshold estimated before QDM."   # shown after "This run:" in the reports and dashboards
+country_code: RWA                  # ISO3 code
+country_name: Rwanda
+use_case_name: members_sep_onset_3cult_drystart_wt_soiln   # output folder name: useCase_<country>_<use_case_name>
+crop: Potato
+zones:                             # admin-1 units to simulate
+  - City of Kigali
+  - Eastern Province
+  - Northern Province
+  - Southern Province
+  - Western Province
+season_start_month: 9              # first month of the simulated season
+season_start_day: 1
+season_year: 2026
+season_length_months: 4            # unused by the agwise-data path (legacy only)
+lead_months: 0                     # forecast init = season start - lead_months (0 = Sep forecast)
+varietyids:                        # cultivar IDs in Landing/DSSAT/PTSUB048.CUL
+  - IB0028                         # SHORT_RW
+  - IB0029                         # MEDIUM_RW
+  - IB0030                         # LONG_RW
+skip_weather_soil_creation: true   # use the agwise-datasourcing path (required)
+generate_dssat_via_datasourcing: true   # create WTH/SOIL files via agwise-datasourcing if missing
+resolution_km: 10                  # site-grid spacing
+dssat_source_use_case_name: members_sep_onset_3cult_drystart_wt_soilnp   # reuse the maize run's weather/soil export
+build_dashboard: false             # members runs use the members dashboard instead
+onset_rule: agwise_default         # first planting date = onset detected in the ensemble-mean forecast rain (main/DSSAT/onset_rules.csv)
+n_planting_dates_after_onset: 5    # onset + 5 weekly dates = 6 planting dates
+bc_obs_window: season              # QDM calibrated on season months only, not full calendar years
+datasourcing_repo_dir: ~/Alvaro_repos/data_sourcing   # data_sourcing checkout with season QDM; drop once released
+ensemble_members: true             # run DSSAT on each of the 51 SEAS5 members
+index_soilwat: 0                   # initial soil water: 0 = wilting point, 1 = field capacity
+bc_wet_threshold:                  # per-zone wet-day threshold (mm) applied before QDM
+  - Eastern Province=2.5           # fitted by usecases/step0_fit_wet_threshold.py,
+  - Northern Province=3            # see usecases/inputs/RWA/wet_threshold_i09__members_sep_onset_3cult_drystart_wt_soilnp/
+  - Southern Province=3
+  - Western Province=3
+  - "*=3"                          # City of Kigali (too few points to fit alone)
+simulate_N: true                   # soil N balance on, no fertilizer

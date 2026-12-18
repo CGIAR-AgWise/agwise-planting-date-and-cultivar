@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<!-- Template of build_members_html_dashboard.R: {{...}} placeholders are filled in by the script. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>{{LEAFLET_CSS}}</style>
+<style>{{STYLE}}</style>
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <h1 id="page-title"></h1>
+    <div class="topbar-sub" id="page-sub"></div>
+  </div>
+  <nav class="tabs">
+    <button class="tab active" data-tab="rec">Recommendations</button>
+    <button class="tab" data-tab="outlook">Season outlook</button>
+  </nav>
+</header>
+
+<div class="layout">
+<aside class="sidebar">
+  <div class="side-controls L">
+    <div class="side-title"><span class="side-tag L">Left</span> farmer strategy</div>
+    <div id="strat-L" class="radio-list"></div>
+  </div>
+  <div class="side-controls R">
+    <div class="side-title"><span class="side-tag R">Right</span> farmer strategy</div>
+    <div id="strat-R" class="radio-list"></div>
+  </div>
+
+  <div class="control" id="unit-control">
+    <label class="control-label">Show results for</label>
+    <div class="radio-inline" id="unit"></div>
+    <div id="how-control" class="hidden">
+      <label class="control-label">District value</label>
+      <select id="how"></select>
+    </div>
+    <div class="filter-note hidden" id="unit-note"></div>
+  </div>
+
+  <div class="control">
+    <label class="control-label">Region</label>
+    <div id="zones" class="check-list"></div>
+  </div>
+  <div class="control">
+    <label class="check"><input type="checkbox" id="mask"> Crop mask only</label>
+  </div>
+
+  <div class="control">
+    <label class="control-label">Planting date</label>
+    <div id="date-mode" class="radio-list"></div>
+    <div id="pdate-box" class="hidden slider-box">
+      <div>Week starting <b id="pdate-label"></b></div>
+      <input type="range" id="pdate" step="1">
+    </div>
+    <div id="pweek-box" class="hidden slider-box">
+      <div>Weeks after each location's first planting date: <b id="pweek-label"></b></div>
+      <input type="range" id="pweek" step="1">
+    </div>
+    <div class="filter-note">With a planting date fixed, each location has one date and the choice is the cultivar:
+      'Calendar week' shows locations with a planting date in that week (date to date + 6 days); 'Weeks after first
+      date' shows every location at the same step after its own first date.</div>
+  </div>
+
+  <div class="control">
+    <label class="control-label">Option shown (rank)</label>
+    <div id="rank" class="radio-inline"></div>
+    <div class="filter-note">Rank 1 is each side's recommendation; higher ranks are the next-best alternatives.
+      Click a point or district on any map to see its full range of options below.</div>
+  </div>
+</aside>
+
+<main class="content">
+<section id="tab-rec" class="tab-page">
+  <details class="about-note" open>
+    <summary>About this data and how to read the page</summary>
+    <p>Each location was simulated with the DSSAT crop model once for every member of the seasonal forecast ensemble,
+      for each candidate cultivar and planting date. Each option (cultivar x planting date) therefore has a range of
+      possible yields, one per forecast member, instead of a single value.</p>
+    <p><b>This run: </b><span id="about-run"></span> <span id="about-wet"></span></p>
+    <p><b>Farmer strategies. </b>Farmers weigh a good harvest against the risk of a bad one differently. Each strategy
+      picks the best cultivar and planting date for a location in its own way:</p>
+    <ul id="about-strategies"></ul>
+    <p><b>Left and right. </b>Each side of the page has its own farmer strategy (sidebar), comparing how different
+      attitudes to risk drive choice. Every panel is labelled with its side and strategy; yield colours
+      use one scale for both sides.</p>
+  </details>
+
+  <div class="card-row"><div id="card-L" class="side-card L"></div><div id="card-R" class="side-card R"></div></div>
+  <div class="status-line" id="status-line"></div>
+
+  <h4>Recommended cultivar</h4>
+  <div class="pair"><div><div class="hdr" data-side="L"></div><div class="map" id="map_cv_L"></div></div>
+                    <div><div class="hdr" data-side="R"></div><div class="map" id="map_cv_R"></div></div></div>
+  <h4>Recommended planting date</h4>
+  <div class="pair"><div><div class="hdr" data-side="L"></div><div class="map" id="map_pd_L"></div></div>
+                    <div><div class="hdr" data-side="R"></div><div class="map" id="map_pd_R"></div></div></div>
+  <h4>Yield of the recommended option</h4>
+  <div class="filter-note">Each side in its strategy's yield measure (the average yield for the safety-first farmer);
+    same colour scale on both sides.</div>
+  <div class="pair"><div><div class="hdr" data-side="L"></div><div class="map" id="map_y_L"></div></div>
+                    <div><div class="hdr" data-side="R"></div><div class="map" id="map_y_R"></div></div></div>
+
+  <h4>Yield distribution by cultivar</h4>
+  <div class="filter-note">One dot per location, for the option shown, in each side's yield measure.</div>
+  <div class="pair"><div><div class="hdr" data-side="L"></div><div class="plot" id="box_L"></div></div>
+                    <div><div class="hdr" data-side="R"></div><div class="plot" id="box_R"></div></div></div>
+  <h4>Planting dates of the options shown</h4>
+  <div class="filter-note">Locations per 7-day bin, stacked by cultivar, for the option shown.</div>
+  <div class="pair"><div><div class="hdr" data-side="L"></div><div class="plot short" id="pdat_L"></div></div>
+                    <div><div class="hdr" data-side="R"></div><div class="plot short" id="pdat_R"></div></div></div>
+
+  <div class="pair">
+    <div><h4>Where the two sides agree</h4>
+      <div class="filter-note">Same option, same cultivar on another date, or another cultivar.</div>
+      <div class="map" id="map_diff"></div></div>
+    <div><h4>Confidence in the left-side choice</h4>
+      <div class="hdr" data-side="L" data-what="(share of members in which that option is the location's best)"></div>
+      <div class="map" id="map_conf"></div></div>
+  </div>
+
+  <h4>Recommendations by region</h4>
+  <div class="filter-note">Left-side bars are solid, right-side bars are hatched.</div>
+  <div class="pair"><div class="plot" id="bar_cultivar"></div><div class="plot" id="bar_week"></div></div>
+
+  <h4>Selected location: all options</h4>
+  <div id="point-note" class="filter-note">Click a point or district on any map.</div>
+  <div class="pair"><div class="plot tall" id="point_ribbon"></div><div class="plot" id="point_box"></div></div>
+
+  <h4>Recommendations table</h4>
+  <div class="filter-note" id="table-note"></div>
+  <div class="table-tools"><input type="search" id="table-search" placeholder="Search">
+    <button id="table-csv" class="btn">Download CSV</button></div>
+  <div class="table-wrap"><table id="table"></table></div>
+  <div class="table-pager" id="table-pager"></div>
+</section>
+
+<section id="tab-outlook" class="tab-page hidden">
+  <div class="about-note" id="ol-intro"></div>
+  <div class="pair ol-top">
+    <div><h4>Choose a location</h4>
+      <div class="filter-note">Colour: the date the rains most likely start. Click a location; the regions and
+        crop-mask filters of the sidebar apply.</div>
+      <div class="map tall" id="map_ol"></div>
+      <button id="clear-point" class="btn">Show all locations again</button></div>
+    <div><h4 id="ol-where"></h4><div id="ol-summary"></div></div>
+  </div>
+  <h4>When do the rains start and stop?</h4>
+  <div class="filter-note">Chance (% of forecasts) that the rains start (green) or stop (yellow) in each week.<span
+    id="ol-govt-note"> Grey band: the government onset outlook.</span> With a location selected, dashed lines mark its planting dates.</div>
+  <div class="plot" id="ol_startstop"></div>
+  <h4>Rain week by week</h4>
+  <div class="filter-note">Bars: the expected rain in each week. Thin lines: the range holding the middle 80% of the
+    forecasts.</div>
+  <div class="plot" id="ol_rain"></div>
+  <h4>Chance of a dry spell</h4>
+  <div class="filter-note" id="ol-dry-note"></div>
+  <div class="plot short" id="ol_dry"></div>
+  <h4>The first 4 weeks after each planting date</h4>
+  <div class="filter-note" id="ol-plant-note"></div>
+  <div class="pair"><div class="plot" id="ol_plant_rain"></div><div class="plot" id="ol_plant_dry"></div></div>
+</section>
+</main>
+</div>
+<footer class="run-footer" id="run-footer"></footer>
+
+<script>{{LEAFLET_JS}}</script>
+<script>{{PLOTLY_JS}}</script>
+<script id="dashboard-data" type="application/json">{{DATA}}</script>
+<script>{{SCRIPT}}</script>
+</body>
+</html>
